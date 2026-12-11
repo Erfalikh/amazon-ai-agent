@@ -1,0 +1,453 @@
+{
+  "name": "Amazon - Supplier Research",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "953affcb-1fea-49a8-bd0b-373733e2db17",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "2981b1e1-c2f2-488d-9905-a8027dec3076",
+              "name": "asin",
+              "value": "TEST001",
+              "type": "string"
+            },
+            {
+              "id": "de4cb5e9-3106-413b-9ee3-cd0ff26e1e8d",
+              "name": "product_title",
+              "value": "Stainless Steel Water Bottle",
+              "type": "string"
+            },
+            {
+              "id": "ff3c3316-e560-4a6f-b2e8-2ad21de279ce",
+              "name": "selling_price",
+              "value": 29.99,
+              "type": "number"
+            },
+            {
+              "id": "4d5690f7-51a4-4096-acfd-7cac264048fd",
+              "name": "currency",
+              "value": "USD",
+              "type": "string"
+            },
+            {
+              "id": "54a244cf-d967-43e3-bfba-e73f05fcd882",
+              "name": "target_quantity",
+              "value": 100,
+              "type": "number"
+            },
+            {
+              "id": "38091ae3-7bc2-4a12-98d8-be87f1a2b96f",
+              "name": "sourcing_budget",
+              "value": 1000,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "4d338d97-bdb7-4164-9388-cc00a8fdc179",
+      "name": "Mock Trigger Input",
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "jsCode": "const suppliers = [\n{\nsupplier_id: \"SUP001\",\nsupplier_name: \"Mock Supplier A\",\nsupplier_platform: \"mock\",\nsupplier_country: \"China\",\nunit_price: 8,\nshipping_cost: 1.5,\nimport_cost: 0.5,\nmoq: 50,\nlead_time_days: 10,\nsupplier_rating: 4.8,\nproduct_match_score: 95\n},\n{\nsupplier_id: \"SUP002\",\nsupplier_name: \"Mock Supplier B\",\nsupplier_platform: \"mock\",\nsupplier_country: \"China\",\nunit_price: 6,\nshipping_cost: 4,\nimport_cost: 0.5,\nmoq: 200,\nlead_time_days: 25,\nsupplier_rating: 4.2,\nproduct_match_score: 85\n},\n{\nsupplier_id: \"SUP003\",\nsupplier_name: \"Mock Supplier C\",\nsupplier_platform: \"mock\",\nsupplier_country: \"USA\",\nunit_price: 7,\nshipping_cost: 1,\nimport_cost: 0,\nmoq: 100,\nlead_time_days: 15,\nsupplier_rating: 4.7,\nproduct_match_score: 98\n}\n];\n\nreturn $input.all().flatMap(item => {\nconst product = item.json;\n\nreturn suppliers.map(supplier => ({\njson: {\n...product,\n...supplier,\nsupplier_url: null,\ncurrency: \"USD\",\ndata_source: \"mock\",\nresearched_at: new Date().toISOString()\n}\n}));\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "6030d445-9e84-42d8-9028-4438e45be4b2",
+      "name": "Generate Mock Supplier Offers"
+    },
+    {
+      "parameters": {
+        "jsCode": "const groups = new Map();\n\nconst round = n => Number(n.toFixed(2));\n\nconst validNumber = v =>\n  v !== null &&\n  v !== undefined &&\n  v !== '' &&\n  Number.isFinite(Number(v)) &&\n  Number(v) >= 0;\n\n// Evaluate each supplier\nfor (const item of $input.all()) {\n\n  const s = item.json;\n\n  const required = [\n    'unit_price',\n    'shipping_cost',\n    'import_cost',\n    'moq',\n    'target_quantity',\n    'sourcing_budget',\n    'supplier_rating',\n    'product_match_score',\n    'lead_time_days'\n  ];\n\n  const invalid =\n    required.some(f => !validNumber(s[f])) ||\n    Number(s.target_quantity) <= 0 ||\n    Number(s.supplier_rating) > 5 ||\n    Number(s.product_match_score) > 100 ||\n    s.currency !== 'USD';\n\n  let result = {\n    ...s,\n    landed_cost: null,\n    supplier_score: null,\n    supplier_rank: null,\n    supplier_status: 'insufficient_data'\n  };\n\n  if (!invalid) {\n\n    const landedCost =\n      Number(s.unit_price) +\n      Number(s.shipping_cost) +\n      Number(s.import_cost);\n\n    const quantity = Number(s.target_quantity);\n    const budget = Number(s.sourcing_budget);\n    const totalInvestment = landedCost * quantity;\n\n    result.landed_cost = round(landedCost);\n\n    if (Number(s.moq) > quantity) {\n      result.supplier_status = 'moq_exceeded';\n\n    } else if (totalInvestment > budget) {\n      result.supplier_status = 'budget_exceeded';\n\n    } else if (Number(s.product_match_score) < 80) {\n      result.supplier_status = 'low_product_match';\n\n    } else {\n      result.supplier_status = 'eligible';\n    }\n  }\n\n  // Group suppliers by Amazon product\n  if (!groups.has(s.asin)) {\n    groups.set(s.asin, []);\n  }\n\n  groups.get(s.asin).push(result);\n}\n\nconst output = [];\n\n// Score and rank suppliers per ASIN\nfor (const suppliers of groups.values()) {\n\n  const eligible = suppliers.filter(\n    s => s.supplier_status === 'eligible'\n  );\n\n  if (eligible.length > 0) {\n\n    const minCost = Math.min(\n      ...eligible.map(s => s.landed_cost)\n    );\n\n    for (const s of eligible) {\n\n      const costScore = s.landed_cost > 0\n        ? (minCost / s.landed_cost) * 100\n        : 100;\n\n      const matchScore =\n        Number(s.product_match_score);\n\n      const ratingScore =\n        (Number(s.supplier_rating) / 5) * 100;\n\n      const deliveryScore = Math.max(\n        0,\n        100 - Number(s.lead_time_days) * 2\n      );\n\n      s.supplier_score = round(\n        costScore * 0.40 +\n        matchScore * 0.30 +\n        ratingScore * 0.20 +\n        deliveryScore * 0.10\n      );\n    }\n\n    eligible.sort((a, b) =>\n      b.supplier_score - a.supplier_score ||\n      a.landed_cost - b.landed_cost ||\n      String(a.supplier_id).localeCompare(\n        String(b.supplier_id)\n      )\n    );\n\n    eligible.forEach((s, index) => {\n      s.supplier_rank = index + 1;\n\n      s.supplier_status = index === 0\n        ? 'recommended'\n        : 'alternative';\n    });\n  }\n\n  const rejected = suppliers.filter(\n    s => !eligible.includes(s)\n  );\n\n  output.push(...eligible, ...rejected);\n}\n\nreturn output.map(s => ({ json: s }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "b5cbacfc-1a58-407e-90f2-9cdc06ae96f0",
+      "name": "Evaluate and Rank Suppliers"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "zzx5QN6ybZhA0Zig",
+          "mode": "list",
+          "cachedResultName": "amazon_supplier_research",
+          "cachedResultUrl": "/projects/PKYlr4zAL4UxJa1W/datatables/zzx5QN6ybZhA0Zig"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "asin",
+              "keyValue": "={{ $json.asin }}"
+            },
+            {
+              "keyName": "supplier_id",
+              "keyValue": "={{ $json.supplier_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "asin": "={{ $json.asin }}",
+            "supplier_id": "={{ $json.supplier_id }}",
+            "supplier_name": "={{ $json.supplier_name }}",
+            "supplier_url": "={{ $json.supplier_url }}",
+            "supplier_country": "={{ $json.supplier_country }}",
+            "unit_price": "={{ $json.unit_price }}",
+            "shopping_cost": "={{ $json.shipping_cost }}",
+            "import_cost": "={{ $json.import_cost }}",
+            "landed_cost": "={{ $json.landed_cost }}",
+            "currency": "={{ $json.currency }}",
+            "moq": "={{ $json.moq }}",
+            "lead_time_days": "={{ $json.lead_time_days }}",
+            "supplier_rating": "={{ $json.supplier_rating }}",
+            "product_match_score": "={{ $json.product_match_score }}",
+            "supplier_score": "={{ $json.supplier_rating }}",
+            "supplier_rank": "={{ $json.supplier_rank }}",
+            "supplier_status": "={{ $json.supplier_status }}",
+            "data_source": "={{ $json.data_source }}",
+            "researched_At": "={{ $json.researched_at }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "asin",
+              "displayName": "asin",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_id",
+              "displayName": "supplier_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_name",
+              "displayName": "supplier_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_url",
+              "displayName": "supplier_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_country",
+              "displayName": "supplier_country",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "unit_price",
+              "displayName": "unit_price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "shopping_cost",
+              "displayName": "shopping_cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "import_cost",
+              "displayName": "import_cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "landed_cost",
+              "displayName": "landed_cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "currency",
+              "displayName": "currency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "moq",
+              "displayName": "moq",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "lead_time_days",
+              "displayName": "lead_time_days",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_rating",
+              "displayName": "supplier_rating",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "product_match_score",
+              "displayName": "product_match_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_score",
+              "displayName": "supplier_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_rank",
+              "displayName": "supplier_rank",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_status",
+              "displayName": "supplier_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "data_source",
+              "displayName": "data_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "researched_At",
+              "displayName": "researched_At",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        896,
+        0
+      ],
+      "id": "960f0b2d-5e10-4f3a-ab1e-c25d25c095ae",
+      "name": "Upsert Supplier Research"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "81cd6969-49e7-4bca-a8ca-f08753afd96b",
+              "leftValue": "={{ $json.supplier_status }}",
+              "rightValue": "recommended",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.4,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "26fa2077-a178-4388-b0bd-34453ab9e871",
+      "name": "Select Best Supplier"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Mock Trigger Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mock Trigger Input": {
+      "main": [
+        [
+          {
+            "node": "Generate Mock Supplier Offers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Mock Supplier Offers": {
+      "main": [
+        [
+          {
+            "node": "Evaluate and Rank Suppliers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate and Rank Suppliers": {
+      "main": [
+        [
+          {
+            "node": "Upsert Supplier Research",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Supplier Research": {
+      "main": [
+        [
+          {
+            "node": "Select Best Supplier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "ce18288f-0179-418a-a172-9211269c36bd",
+  "meta": {
+    "instanceId": "84ba545ea852cef777dd475ac3a74869944805f76b570a8b47d1c485b8211a5a"
+  },
+  "nodeGroups": [],
+  "id": "KBjd0Wr1USSHAZ6l",
+  "tags": []
+}

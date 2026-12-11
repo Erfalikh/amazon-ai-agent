@@ -1,0 +1,488 @@
+{
+  "name": "Amazon Research - Error Handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "43edecef-2e05-471e-a8f8-15d7090f2470",
+      "name": "Error Trigger"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c65da2d3-c6ee-4ab0-9a76-c190ed945d9a",
+              "name": "workflow_id",
+              "value": "={{ $json.workflow?.id??'' }}",
+              "type": "string"
+            },
+            {
+              "id": "0000c2e5-1737-43de-bfc5-a484ac9af5c0",
+              "name": "workflow_name",
+              "value": "={{ $json.workflow?.name??'Unknown' }}",
+              "type": "string"
+            },
+            {
+              "id": "c3eee788-c21e-4d87-96c2-5bfff3170840",
+              "name": "execution_id",
+              "value": "={{ $json.execution?.id??'' }}",
+              "type": "string"
+            },
+            {
+              "id": "0d7a1977-20fa-47fe-9b7b-723fa7a68347",
+              "name": "failed_node",
+              "value": "={{ $json.execution?.lastNodeExecuted??'Unknown' }}",
+              "type": "string"
+            },
+            {
+              "id": "4f9b0307-2696-4ea6-9c1c-4231e3702780",
+              "name": "error_message",
+              "value": "={{ $json.execution?.error?.message ?? $json.trigger?.error?.message ?? 'Unknown' }}",
+              "type": "string"
+            },
+            {
+              "id": "ce7573dc-202c-4864-ab43-a1aeb4232067",
+              "name": "execution_url",
+              "value": "={{ $json.execution?.url??'' }}",
+              "type": "string"
+            },
+            {
+              "id": "8e39443a-112e-4a6d-9d62-c99976b10d1b",
+              "name": "status",
+              "value": "failed",
+              "type": "string"
+            },
+            {
+              "id": "e8bcc256-6a1d-4c58-965b-3cd8a01230c6",
+              "name": "error_timestamp",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "adb81e7c-b851-47da-b692-9d3b5a99b56a",
+      "name": "Normalize Error Details"
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "value": "8ofXxkCglbzl2FG8",
+          "mode": "list",
+          "cachedResultName": "workflow_error_logs",
+          "cachedResultUrl": "/projects/PKYlr4zAL4UxJa1W/datatables/8ofXxkCglbzl2FG8"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "workflow_id": "={{ $json.workflow_id }}",
+            "workflow_name": "={{ $json.workflow_name }}",
+            "execution_id": "={{ $json.execution_id }}",
+            "failed_node": "={{ $json.failed_node }}",
+            "error_message": "={{ $json.error_message }}",
+            "execution_url": "={{ $json.execution_url }}",
+            "error_timestamp": "={{ $json.error_timestamp }}",
+            "status": "={{ $json.status}}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "workflow_id",
+              "displayName": "workflow_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "execution_id",
+              "displayName": "execution_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "failed_node",
+              "displayName": "failed_node",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "error_message",
+              "displayName": "error_message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "execution_url",
+              "displayName": "execution_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "error_timestamp",
+              "displayName": "error_timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        496,
+        0
+      ],
+      "id": "2b653a7b-2a8b-40d2-86c0-ba7f022b41d7",
+      "name": "Store Error Log"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "347c5045-a966-4d0a-8e81-3e91f11f959e",
+              "leftValue": "={{ $json.execution_id ?? '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        720,
+        0
+      ],
+      "id": "8efc2ca0-7301-4486-a2aa-9caf23fd0dd1",
+      "name": "Check Execution ID Exists"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "Fbd7JQW1qO0HoMYc",
+          "mode": "list",
+          "cachedResultName": "workflow_execution_logs",
+          "cachedResultUrl": "/projects/PKYlr4zAL4UxJa1W/datatables/Fbd7JQW1qO0HoMYc"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "execution_id",
+              "keyValue": "={{ $json.execution_id }}"
+            },
+            {
+              "keyName": "status",
+              "keyValue": "running"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "failed",
+            "completed_at": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "execution_id",
+              "displayName": "execution_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "search_term",
+              "displayName": "search_term",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "amazon_domain",
+              "displayName": "amazon_domain",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "research_mode",
+              "displayName": "research_mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "page",
+              "displayName": "page",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "started_at",
+              "displayName": "started_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "completed_at",
+              "displayName": "completed_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "products_retrieved",
+              "displayName": "products_retrieved",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "unique_products",
+              "displayName": "unique_products",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "eligible_products",
+              "displayName": "eligible_products",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "ai_evaluations",
+              "displayName": "ai_evaluations",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "raiforest_credits",
+              "displayName": "raiforest_credits",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "new_products",
+              "displayName": "new_products",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        992,
+        -16
+      ],
+      "id": "3c333aa1-7b0d-4563-9227-c816db0bab49",
+      "name": "Update Failed Execution Log"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Error Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Error Details": {
+      "main": [
+        [
+          {
+            "node": "Store Error Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store Error Log": {
+      "main": [
+        [
+          {
+            "node": "Check Execution ID Exists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Execution ID Exists": {
+      "main": [
+        [
+          {
+            "node": "Update Failed Execution Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "0d35a8eb-2453-4731-9784-4fbd70dcf862",
+  "meta": {
+    "instanceId": "84ba545ea852cef777dd475ac3a74869944805f76b570a8b47d1c485b8211a5a"
+  },
+  "nodeGroups": [],
+  "id": "3IzzMr2KURWqdUvD",
+  "tags": []
+}

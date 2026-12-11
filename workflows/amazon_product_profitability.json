@@ -1,0 +1,321 @@
+{
+  "name": "Amazon - Product Profitability Analysis",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        32,
+        0
+      ],
+      "id": "90b684a5-5095-40b2-bce0-95525d24e4c5",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nreturn $input.all().map(item => {\n\nconst p = item.json;\n\nconst fields = [\n'selling_price',\n'sourcing_cost',\n'referral_fee',\n'fba_fee',\n'shipping_cost',\n'other_costs'\n];\n\n// Validate financial inputs\nconst invalid = fields.some(f =>\np[f] == null ||\np[f] === '' ||\n!Number.isFinite(Number(p[f])) ||\nNumber(p[f]) < 0\n);\n\nif (invalid || Number(p.selling_price) <= 0) {\nreturn {\njson: {\n...p,\ntotal_cost: null,\nnet_profit: null,\nprofit_margin: null,\nroi: null,\nprofitability_status: 'insufficient_data',\ncalculated_at: new Date().toISOString()\n}\n};\n}\n\nconst sellingPrice = Number(p.selling_price);\n\n// Calculate total cost\nconst totalCost =\nNumber(p.sourcing_cost) +\nNumber(p.referral_fee) +\nNumber(p.fba_fee) +\nNumber(p.shipping_cost) +\nNumber(p.other_costs);\n\n// Calculate profit\nconst netProfit = sellingPrice - totalCost;\n\n// Calculate profit margin\nconst profitMargin =\n(netProfit / sellingPrice) * 100;\n\n// Calculate return on total unit cost\nconst roi = totalCost > 0\n? (netProfit / totalCost) * 100\n: null;\n\n// Classify profitability\nlet status;\n\nif (netProfit <= 0) {\nstatus = 'unprofitable';\n} else if (profitMargin >= 25 && roi >= 30) {\nstatus = 'high_potential';\n} else if (profitMargin >= 15) {\nstatus = 'moderate_potential';\n} else {\nstatus = 'low_potential';\n}\n\nconst round = n => Number(n.toFixed(2));\n\nreturn {\njson: {\n...p,\ntotal_cost: round(totalCost),\nnet_profit: round(netProfit),\nprofit_margin: round(profitMargin),\nroi: roi === null ? null : round(roi),\nprofitability_status: status,\ncalculated_at: new Date().toISOString()\n}\n};\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        416,
+        0
+      ],
+      "id": "13d67fe0-2f73-4f8b-b26e-326a9b24e062",
+      "name": "Calculate Profitability"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "bbcfa806-b4fd-44d6-8918-320ac9b4d92c",
+              "name": "asin",
+              "value": "TEST001",
+              "type": "string"
+            },
+            {
+              "id": "265221f0-d759-4cb2-a10d-63b15cdf6b6e",
+              "name": "selling_price",
+              "value": 29.99,
+              "type": "number"
+            },
+            {
+              "id": "18b2951b-c76f-4d2b-8e73-d909284012ed",
+              "name": "sourcing_cost",
+              "value": 8,
+              "type": "number"
+            },
+            {
+              "id": "61903c1a-d8d1-4cdf-bde8-2a89245566c3",
+              "name": "=referral_fee",
+              "value": 4.5,
+              "type": "number"
+            },
+            {
+              "id": "71276f45-53a0-49a5-a434-bbe03998830b",
+              "name": "fba_fee",
+              "value": 5,
+              "type": "number"
+            },
+            {
+              "id": "2668c611-6e7f-4a68-9b7b-aef5c1f9fc2f",
+              "name": "shipping_cost",
+              "value": 1.5,
+              "type": "number"
+            },
+            {
+              "id": "46042450-8780-43aa-8d29-cc9444b0bb69",
+              "name": "other_costs",
+              "value": 1,
+              "type": "number"
+            },
+            {
+              "id": "3329fcb5-fbb7-413f-901c-4be1eba1b192",
+              "name": "cost_source",
+              "value": "estimated",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "f9c2c165-ae5f-45f2-a656-492ae739d4df",
+      "name": "Mock Product Data"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "p90FmdtnCdB85Liw",
+          "mode": "list",
+          "cachedResultName": "amazon_product_profitability",
+          "cachedResultUrl": "/projects/PKYlr4zAL4UxJa1W/datatables/p90FmdtnCdB85Liw"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "asin",
+              "keyValue": "={{ $json.asin }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "asin",
+              "displayName": "asin",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "selling_price",
+              "displayName": "selling_price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sourcing_cost",
+              "displayName": "sourcing_cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "referral_fee",
+              "displayName": "referral_fee",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "fba_fee",
+              "displayName": "fba_fee",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "shipping_cost",
+              "displayName": "shipping_cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "other_costs",
+              "displayName": "other_costs",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total_cost",
+              "displayName": "total_cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "net_profit",
+              "displayName": "net_profit",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profit_margin",
+              "displayName": "profit_margin",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "roi",
+              "displayName": "roi",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profitability_status",
+              "displayName": "profitability_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "cost_source",
+              "displayName": "cost_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "calculated_at",
+              "displayName": "calculated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        608,
+        0
+      ],
+      "id": "09dc2e8c-6dd8-4d89-b60c-db216ee0b562",
+      "name": "Upsert Product Profitability"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Mock Product Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mock Product Data": {
+      "main": [
+        [
+          {
+            "node": "Calculate Profitability",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Profitability": {
+      "main": [
+        [
+          {
+            "node": "Upsert Product Profitability",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "69ce05e6-c5f3-479d-b7d9-5a68434ee225",
+  "meta": {
+    "instanceId": "84ba545ea852cef777dd475ac3a74869944805f76b570a8b47d1c485b8211a5a"
+  },
+  "nodeGroups": [],
+  "id": "gdYsp5VnGkUotPgT",
+  "tags": []
+}
