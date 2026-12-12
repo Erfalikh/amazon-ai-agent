@@ -1,0 +1,665 @@
+{
+  "name": "Amazon Product Opportunity Ranking",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "4d6962ba-24e0-4408-a320-51e759c06b60",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "jsCode": "const config = {\n  scoring_version: \"v1.0\",\n\n  weights: {\n    profitability: 0.30,\n    demand: 0.25,\n    competition: 0.20,\n    supplier: 0.10,\n    ai: 0.10,\n    capital_efficiency: 0.05\n  },\n\n  thresholds: {\n    strong_opportunity: 85,\n    promising: 70,\n    further_research: 55\n  },\n\n  eligibility: {\n    require_supplier: true,\n    require_positive_profit: true,\n    require_complete_scores: true\n  }\n};\n\n// Validate total scoring weights\nconst totalWeight = Object.values(config.weights)\n  .reduce((sum, weight) => sum + weight, 0);\n\nif (Math.abs(totalWeight - 1) > 0.000001) {\n  throw new Error(\"Scoring weights must total 100%\");\n}\n\n// Attach configuration to each product\nreturn $input.all().map((item, index) => ({\n  json: {\n    ...item.json,\n    scoring_config: config\n  },\n  pairedItem: {\n    item: index\n  }\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ],
+      "id": "3c5a60ca-b6e2-4b15-9d28-6cbd52656498",
+      "name": "Scoring Configuration"
+    },
+    {
+      "parameters": {
+        "jsCode": "const scoreFields = {\n  profitability: \"profitability_score\",\n  demand: \"demand_score\",\n  competition: \"competition_score\",\n  supplier: \"supplier_score\",\n  ai: \"ai_score\",\n  capital_efficiency: \"capital_efficiency_score\"\n};\n\nconst isValidNumber = value =>\n  typeof value === \"number\" &&\n  Number.isFinite(value);\n\nconst isValidScore = value =>\n  isValidNumber(value) &&\n  value >= 0 &&\n  value <= 100;\n\nreturn $input.all().map((item, index) => {\n\n  const { scoring_config: config, ...product } = item.json;\n\n  const result = {\n    ...product,\n    opportunity_score: null,\n    opportunity_rank: null,\n    recommendation: null,\n    is_eligible: false,\n    failure_reason: null,\n    scoring_version: config.scoring_version,\n    evaluated_at: new Date().toISOString()\n  };\n\n  const finish = () => ({\n    json: result,\n    pairedItem: { item: index }\n  });\n\n  // 1. Validate supplier availability\n  if (\n    config.eligibility.require_supplier &&\n    !product.supplier_id\n  ) {\n    result.recommendation = \"insufficient_data\";\n    result.failure_reason = \"missing_supplier\";\n    return finish();\n  }\n\n  // 2. Validate essential financial data\n  const financialFields = [\n    \"selling_price\",\n    \"net_profit\",\n    \"profit_margin\",\n    \"roi\",\n    \"required_inventory_capital\",\n    \"estimated_batch_profit\"\n  ];\n\n  const invalidFinancialFields = financialFields.filter(\n    field => !isValidNumber(product[field])\n  );\n\n  if (invalidFinancialFields.length > 0) {\n    result.recommendation = \"insufficient_data\";\n    result.failure_reason =\n      \"invalid_financial_data: \" +\n      invalidFinancialFields.join(\", \");\n    return finish();\n  }\n\n  if (\n    product.selling_price <= 0 ||\n    product.required_inventory_capital <= 0\n  ) {\n    result.recommendation = \"insufficient_data\";\n    result.failure_reason = \"invalid_price_or_capital\";\n    return finish();\n  }\n\n  // 3. Reject unprofitable products\n  if (\n    config.eligibility.require_positive_profit &&\n    product.net_profit <= 0\n  ) {\n    result.recommendation = \"rejected\";\n    result.failure_reason = \"non_positive_profit\";\n    return finish();\n  }\n\n  // 4. Validate component scores\n  const invalidScores = Object.values(scoreFields)\n    .filter(field => !isValidScore(product[field]));\n\n  if (\n    config.eligibility.require_complete_scores &&\n    invalidScores.length > 0\n  ) {\n    result.recommendation = \"insufficient_data\";\n    result.failure_reason =\n      \"invalid_scores: \" + invalidScores.join(\", \");\n    return finish();\n  }\n\n  // 5. Calculate weighted opportunity score\n  let weightedScore = 0;\n  let availableWeight = 0;\n\n  for (const [category, field] of Object.entries(scoreFields)) {\n\n    if (isValidScore(product[field])) {\n      weightedScore +=\n        product[field] * config.weights[category];\n\n      availableWeight += config.weights[category];\n    }\n  }\n\n  if (availableWeight <= 0) {\n    result.recommendation = \"insufficient_data\";\n    result.failure_reason = \"no_valid_scores\";\n    return finish();\n  }\n\n  const finalScore = Number(\n    (weightedScore / availableWeight).toFixed(2)\n  );\n\n  result.opportunity_score = finalScore;\n  result.is_eligible = true;\n\n  // 6. Assign business recommendation\n  if (finalScore >= config.thresholds.strong_opportunity) {\n    result.recommendation = \"strong_opportunity\";\n  } else if (finalScore >= config.thresholds.promising) {\n    result.recommendation = \"promising\";\n  } else if (finalScore >= config.thresholds.further_research) {\n    result.recommendation = \"further_research\";\n  } else {\n    result.recommendation = \"low_potential\";\n  }\n\n  return finish();\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        0
+      ],
+      "id": "0ce1e9b1-8346-42c3-acb9-5ea474bc167e",
+      "name": "Calculate Opportunity Score"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "p90FmdtnCdB85Liw",
+          "mode": "list",
+          "cachedResultName": "amazon_product_profitability",
+          "cachedResultUrl": "/projects/PKYlr4zAL4UxJa1W/datatables/p90FmdtnCdB85Liw"
+        },
+        "limit": 10
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        208,
+        80
+      ],
+      "id": "60fc5f9c-3055-4bdd-8ebf-fb05b519dad1",
+      "name": "Get Product Profitability",
+      "executeOnce": false
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "fvdMjVusTWpxWel1",
+          "mode": "list",
+          "cachedResultName": "amazon_market_research",
+          "cachedResultUrl": "/projects/PKYlr4zAL4UxJa1W/datatables/fvdMjVusTWpxWel1"
+        },
+        "limit": 10
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        208,
+        -64
+      ],
+      "id": "36d7bb56-6c76-4d75-95d2-de74821571ca",
+      "name": "Get Market Research",
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "aKzbhgo6vAMiYewd",
+          "mode": "list",
+          "cachedResultName": "amazon_product_evaluations",
+          "cachedResultUrl": "/projects/PKYlr4zAL4UxJa1W/datatables/aKzbhgo6vAMiYewd"
+        },
+        "limit": 10
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        208,
+        -208
+      ],
+      "id": "6ea60390-2be9-42b7-8451-72a59c35aa07",
+      "name": "Get Product Evaluations",
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "zzx5QN6ybZhA0Zig",
+          "mode": "list",
+          "cachedResultName": "amazon_supplier_research",
+          "cachedResultUrl": "/projects/PKYlr4zAL4UxJa1W/datatables/zzx5QN6ybZhA0Zig"
+        },
+        "limit": 10
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        208,
+        240
+      ],
+      "id": "35191711-34e3-45d3-a3ca-1651465eecda",
+      "name": "Get Supplier Research",
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "numberInputs": 4
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.3,
+      "position": [
+        480,
+        -32
+      ],
+      "id": "a82a8155-547a-458f-9ae4-b2710e00a639",
+      "name": "Merge Source Data"
+    },
+    {
+      "parameters": {
+        "jsCode": "const products = new Map();\n\nfor (const item of $input.all()) {\n  const row = item.json;\n  const asin = row.asin;\n\n  if (!asin) continue;\n\n  if (!products.has(asin)) {\n    products.set(asin, {\n      asin,\n      market: null,\n      profitability: null,\n      evaluation: null,\n      suppliers: []\n    });\n  }\n\n  const product = products.get(asin);\n\n  if ('profitability_status' in row) {\n    product.profitability = row;\n  } else if ('supplier_status' in row) {\n    product.suppliers.push(row);\n  } else if ('model_version' in row) {\n    product.evaluation = row;\n  } else if ('product_name' in row) {\n    product.market = row;\n  }\n}\n\nreturn [...products.values()].map(p => {\n  const supplier = p.suppliers.find(s =>\n    s.supplier_status === 'recommended' &&\n    s.supplier_rank === 1 &&\n    (!p.profitability ||\n      s.supplier_id === p.profitability.supplier_id)\n  ) ?? null;\n\n  const missingSources = [];\n\n  if (!p.market) missingSources.push('market');\n  if (!p.profitability) missingSources.push('profitability');\n  if (!p.evaluation) missingSources.push('evaluation');\n  if (!supplier) missingSources.push('recommended_supplier');\n\n  return {\n    json: {\n      asin: p.asin,\n      product_title: p.market?.product_name ?? null,\n      market: p.market,\n      profitability: p.profitability,\n      evaluation: p.evaluation,\n      selected_supplier: supplier,\n      supplier_count: p.suppliers.length,\n      missing_sources: missingSources,\n      integration_status: missingSources.length === 0\n        ? 'complete'\n        : 'incomplete'\n    }\n  };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        736,
+        0
+      ],
+      "id": "8ecb8a87-09d0-43bc-bb0d-64efcc9b8cdf",
+      "name": "Combine Source Data by ASIN"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst clamp = n => Math.max(0, Math.min(100, n));\nconst valid = n => typeof n === 'number' && Number.isFinite(n);\nconst round = n => Number(n.toFixed(2));\n\nreturn $input.all().map((item, index) => {\n  const p = item.json;\n  const m = p.market ?? {};\n  const f = p.profitability ?? {};\n  const a = p.evaluation ?? {};\n  const s = p.selected_supplier ?? {};\n\n  // Profitability score\n  const profitabilityScore =\n    valid(f.profit_margin)\n      ? clamp(f.profit_margin / 35 * 100)\n      : null;\n\n  // Demand proxy based on rating and review volume\n  const demandScore =\n    valid(m.rating) &&\n    valid(m.rating_total) &&\n    m.rating_total >= 0\n      ? clamp(\n          (m.rating / 5 * 100) * 0.4 +\n          (Math.log10(m.rating_total + 1) / 5 * 100) * 0.6\n        )\n      : null;\n\n  // Competition proxy from AI evaluation\n  const competition = String(\n    a.competition_level ?? ''\n  ).toLowerCase().trim();\n\n  let competitionScore = null;\n\n  if (competition.startsWith('low competition')) {\n    competitionScore = 85;\n  } else if (competition.startsWith('moderate competition')) {\n    competitionScore = 60;\n  } else if (competition.startsWith('high competition')) {\n    competitionScore = 25;\n  }\n\n  // Normalize supplier score from 0–5 to 0–100\n  const supplierScore =\n    valid(s.supplier_score) &&\n    s.supplier_score >= 0 &&\n    s.supplier_score <= 5\n      ? s.supplier_score * 20\n      : null;\n\n  // AI evaluation score\n  const aiScore =\n    valid(a.opportunity_score) &&\n    a.opportunity_score >= 0 &&\n    a.opportunity_score <= 100\n      ? a.opportunity_score\n      : null;\n\n  // Capital efficiency score\n  const capitalScore =\n    valid(f.required_inventory_capital) &&\n    f.required_inventory_capital > 0 &&\n    valid(f.estimated_batch_profit)\n      ? clamp(\n          f.estimated_batch_profit /\n          f.required_inventory_capital * 100\n        )\n      : null;\n\n  const normalize = n =>\n    n === null ? null : round(n);\n\n  return {\n    json: {\n      asin: p.asin,\n      product_title: p.product_title ?? null,\n      selling_price: f.selling_price ?? m.selling_price ?? null,\n      supplier_id: s.supplier_id ?? null,\n\n      profitability_score: normalize(profitabilityScore),\n      demand_score: normalize(demandScore),\n      competition_score: competitionScore,\n      supplier_score: normalize(supplierScore),\n      ai_score: aiScore,\n      capital_efficiency_score: normalize(capitalScore),\n\n      net_profit: f.net_profit ?? null,\n      profit_margin: f.profit_margin ?? null,\n      roi: f.roi ?? null,\n      required_inventory_capital:\n        f.required_inventory_capital ?? null,\n      estimated_batch_profit:\n        f.estimated_batch_profit ?? null,\n\n      missing_sources: p.missing_sources,\n      integration_status: p.integration_status,\n\n      data_source: p.asin.startsWith('TEST') ||\n        s.data_source === 'mock'\n          ? 'mock'\n          : 'integrated'\n    },\n    pairedItem: { item: index }\n  };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        944,
+        0
+      ],
+      "id": "83f090d9-c7e2-42c4-b4ee-7529cec666ae",
+      "name": "Prepare Ranking Inputs"
+    },
+    {
+      "parameters": {
+        "jsCode": "const products = $input.all().map((item, index) => ({\n  product: { ...item.json },\n  originalIndex: index\n}));\n\n// Separate eligible and ineligible products\nconst eligible = products.filter(({ product }) =>\n  product.is_eligible === true &&\n  typeof product.opportunity_score === \"number\" &&\n  Number.isFinite(product.opportunity_score)\n);\n\nconst ineligible = products.filter(({ product }) =>\n  product.is_eligible !== true ||\n  typeof product.opportunity_score !== \"number\" ||\n  !Number.isFinite(product.opportunity_score)\n);\n\n// Sort eligible products\neligible.sort((a, b) =>\n  b.product.opportunity_score -\n    a.product.opportunity_score ||\n\n  b.product.profit_margin -\n    a.product.profit_margin ||\n\n  b.product.roi -\n    a.product.roi ||\n\n  a.product.required_inventory_capital -\n    b.product.required_inventory_capital ||\n\n  a.product.asin.localeCompare(b.product.asin)\n);\n\n// Assign ranks\neligible.forEach((item, index) => {\n  item.product.opportunity_rank = index + 1;\n});\n\n// Ineligible products remain unranked\nineligible.forEach(item => {\n  item.product.opportunity_rank = null;\n});\n\n// Return all products\nreturn [...eligible, ...ineligible].map(item => ({\n  json: item.product,\n  pairedItem: {\n    item: item.originalIndex\n  }\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1664,
+        0
+      ],
+      "id": "ad428cb0-8c99-4544-b782-bdc47fdf3806",
+      "name": "Rank Product Opportunities"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "54556ee8-2ab7-413c-8b18-061587605d06",
+              "leftValue": "={{ $json.data_source }}",
+              "rightValue": "integrated",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1968,
+        0
+      ],
+      "id": "3a13c88e-95fe-449e-8e59-bd41aabe8c09",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "Wd0abhNSxSJjKQB4",
+          "mode": "list",
+          "cachedResultName": "Product Opportunities",
+          "cachedResultUrl": "/projects/PKYlr4zAL4UxJa1W/datatables/Wd0abhNSxSJjKQB4"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "asin",
+              "keyValue": "={{ $json.asin }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "is_eligible": "={{ $json.is_eligible ?? null }}",
+            "asin": "={{ $json.asin ?? null }}",
+            "product_title": "={{ $json.product_title ?? null }}",
+            "selling_price": "={{ $json.selling_price ?? null }}",
+            "supplier_id": "={{ $json.supplier_id ?? null }}",
+            "profitability_score": "={{ $json.profitability_score ?? null }}",
+            "demand_score": "={{ $json.demand_score ?? null }}",
+            "competition_score": "={{ $json.competition_score ?? null }}",
+            "supplier_score": "={{ $json.supplier_score ?? null }}",
+            "ai_score": "={{ $json.ai_score ?? null }}",
+            "capital_efficiency_score": "={{ $json.capital_efficiency_score ?? null }}",
+            "net_profit": "={{ $json.net_profit ?? null }}",
+            "profit_margin": "={{ $json.profit_margin ?? null }}",
+            "roi": "={{ $json.roi ?? null }}",
+            "required_inventory_capital": "={{ $json.required_inventory_capital }}",
+            "estimated_batch_profit": "={{ $json.estimated_batch_profit ?? null }}",
+            "opportunity_score": "={{ $json.opportunity_score ?? null }}",
+            "opportunity_rank": "={{ $json.opportunity_rank ?? null }}",
+            "recommendation": "={{ $json.recommendation ?? null }}",
+            "failure_reason": "={{ $json.failure_reason ?? null }}",
+            "scoring_version": "={{ $json.scoring_version ?? null }}",
+            "data_source": "={{ $json.data_source ?? null }}",
+            "evaluated_at": "={{ $json.evaluated_at ?? null }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "asin",
+              "displayName": "asin",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "product_title",
+              "displayName": "product_title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "selling_price",
+              "displayName": "selling_price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_id",
+              "displayName": "supplier_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profitability_score",
+              "displayName": "profitability_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "demand_score",
+              "displayName": "demand_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "competition_score",
+              "displayName": "competition_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_score",
+              "displayName": "supplier_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "ai_score",
+              "displayName": "ai_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "capital_efficiency_score",
+              "displayName": "capital_efficiency_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "net_profit",
+              "displayName": "net_profit",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profit_margin",
+              "displayName": "profit_margin",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "roi",
+              "displayName": "roi",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "required_inventory_capital",
+              "displayName": "required_inventory_capital",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "estimated_batch_profit",
+              "displayName": "estimated_batch_profit",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "opportunity_score",
+              "displayName": "opportunity_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "opportunity_rank",
+              "displayName": "opportunity_rank",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "recommendation",
+              "displayName": "recommendation",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "is_eligible",
+              "displayName": "is_eligible",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "failure_reason",
+              "displayName": "failure_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "scoring_version",
+              "displayName": "scoring_version",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "data_source",
+              "displayName": "data_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "evaluated_at",
+              "displayName": "evaluated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2208,
+        0
+      ],
+      "id": "1c5da4a2-9816-42e3-b93c-12d5d1fdd892",
+      "name": "Upsert Product Opportunities"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Get Product Profitability",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Market Research",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Product Evaluations",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Supplier Research",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scoring Configuration": {
+      "main": [
+        [
+          {
+            "node": "Calculate Opportunity Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Opportunity Score": {
+      "main": [
+        [
+          {
+            "node": "Rank Product Opportunities",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Market Research": {
+      "main": [
+        [
+          {
+            "node": "Merge Source Data",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Get Product Evaluations": {
+      "main": [
+        [
+          {
+            "node": "Merge Source Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Product Profitability": {
+      "main": [
+        [
+          {
+            "node": "Merge Source Data",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Get Supplier Research": {
+      "main": [
+        [
+          {
+            "node": "Merge Source Data",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "Merge Source Data": {
+      "main": [
+        [
+          {
+            "node": "Combine Source Data by ASIN",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine Source Data by ASIN": {
+      "main": [
+        [
+          {
+            "node": "Prepare Ranking Inputs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Ranking Inputs": {
+      "main": [
+        [
+          {
+            "node": "Scoring Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rank Product Opportunities": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Product Opportunities": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "a15c9127-5fd9-4298-a57f-499c0e066b32",
+  "meta": {
+    "instanceId": "84ba545ea852cef777dd475ac3a74869944805f76b570a8b47d1c485b8211a5a"
+  },
+  "nodeGroups": [],
+  "id": "T0beaXlPTL07HEC4",
+  "tags": []
+}
