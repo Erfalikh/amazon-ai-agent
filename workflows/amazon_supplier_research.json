@@ -124,7 +124,6 @@
             "supplier_url": "={{ $json.supplier_url }}",
             "supplier_country": "={{ $json.supplier_country }}",
             "unit_price": "={{ $json.unit_price }}",
-            "shopping_cost": "={{ $json.shipping_cost }}",
             "import_cost": "={{ $json.import_cost }}",
             "landed_cost": "={{ $json.landed_cost }}",
             "currency": "={{ $json.currency }}",
@@ -136,7 +135,8 @@
             "supplier_rank": "={{ $json.supplier_rank }}",
             "supplier_status": "={{ $json.supplier_status }}",
             "data_source": "={{ $json.data_source }}",
-            "researched_At": "={{ $json.researched_at }}"
+            "researched_at": "={{ $json.researched_at }}",
+            "shipping_cost": "={{ $json.shipping_cost }}"
           },
           "matchingColumns": [],
           "schema": [
@@ -201,8 +201,8 @@
               "removed": false
             },
             {
-              "id": "shopping_cost",
-              "displayName": "shopping_cost",
+              "id": "shipping_cost",
+              "displayName": "shipping_cost",
               "required": false,
               "defaultMatch": false,
               "display": true,
@@ -321,8 +321,8 @@
               "removed": false
             },
             {
-              "id": "researched_At",
-              "displayName": "researched_At",
+              "id": "researched_at",
+              "displayName": "researched_at",
               "required": false,
               "defaultMatch": false,
               "display": true,
@@ -443,7 +443,7 @@
     "executionOrder": "v1",
     "binaryMode": "separate"
   },
-  "versionId": "ce18288f-0179-418a-a172-9211269c36bd",
+  "versionId": "a9d10447-ed30-4182-847d-e47cacdccd60",
   "meta": {
     "instanceId": "84ba545ea852cef777dd475ac3a74869944805f76b570a8b47d1c485b8211a5a"
   },
