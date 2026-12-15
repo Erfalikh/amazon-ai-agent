@@ -1,0 +1,927 @@
+{
+  "name": "Amazon Supplier Quotation Verification",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "32a88582-b983-400b-ac9f-19af1d942084",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "jsCode": "const today = new Date();\n\nconst expiry = new Date(\n  today.getTime() + 30 * 86400000\n);\n\nreturn [{\n  json: {\n    quotation_id: \"QUOTE_TEST001_001\",\n    research_key: \"TEST001_215261497_1601367652450_100\",\n    asin: \"TEST001\",\n\n    supplier_id: \"215261497\",\n    supplier_product_id: \"1601367652450\",\n    supplier_name: \"Fuzhou Bridge Trading Co., Ltd.\",\n\n    quoted_unit_price: 4.20,\n    currency: \"USD\",\n    quoted_quantity: 100,\n    quoted_moq: 50,\n    units_per_package: 1,\n\n    quoted_shipping_total: 300,\n    quoted_import_total: 180,\n\n    shipping_terms: \"DAP\",\n    destination_country: \"USA\",\n\n    production_lead_time_days: 15,\n    shipping_lead_time_days: 25,\n\n    quotation_date: today.toISOString(),\n    quotation_expiry_date: expiry.toISOString(),\n\n    quotation_source: \"mock\",\n    evidence_reference: \"MOCK_EVIDENCE_001\",\n    data_source: \"mock\",\n\n    product_match_verified: false,\n    quotation_verified: false,\n    verification_status: \"pending\",\n    verification_failure_reason: null,\n    verified_at: null,\n\n    manual_approval: false,\n    verified_by: null,\n    verification_notes: null\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "68125bdc-18ca-4f63-ad36-2eefe256c793",
+      "name": "Generate Mock Supplier Quotation"
+    },
+    {
+      "parameters": {
+        "jsCode": "const now = new Date();\n\nconst positiveNumber = v =>\n  typeof v === \"number\" && Number.isFinite(v) && v > 0;\n\nconst nonNegativeNumber = v =>\n  typeof v === \"number\" && Number.isFinite(v) && v >= 0;\n\nconst positiveInteger = v =>\n  Number.isInteger(v) && v > 0;\n\nconst nonNegativeInteger = v =>\n  Number.isInteger(v) && v >= 0;\n\nconst validText = v =>\n  typeof v === \"string\" && v.trim().length > 0;\n\nreturn $input.all().map((item, index) => {\n  const p = item.json;\n  const errors = [];\n\n  // 1. Supplier and product identity\n  const requiredFields = [\n    \"quotation_id\",\n    \"research_key\",\n    \"asin\",\n    \"supplier_id\",\n    \"supplier_product_id\",\n    \"supplier_name\",\n    \"quotation_source\",\n    \"evidence_reference\"\n  ];\n\n  for (const field of requiredFields) {\n    if (!validText(p[field])) {\n      errors.push(\"missing_\" + field);\n    }\n  }\n\n  // 2. Financial validation\n  if (!positiveNumber(p.quoted_unit_price)) {\n    errors.push(\"invalid_unit_price\");\n  }\n\n  if (!nonNegativeNumber(p.quoted_shipping_total)) {\n    errors.push(\"invalid_shipping_cost\");\n  }\n\n  if (!nonNegativeNumber(p.quoted_import_total)) {\n    errors.push(\"invalid_import_cost\");\n  }\n\n  // 3. Quantity validation\n  if (!positiveInteger(p.quoted_quantity)) {\n    errors.push(\"invalid_quoted_quantity\");\n  }\n\n  if (!positiveInteger(p.quoted_moq)) {\n    errors.push(\"invalid_moq\");\n  }\n\n  if (p.quoted_quantity < p.quoted_moq) {\n    errors.push(\"quantity_below_moq\");\n  }\n\n  if (!positiveInteger(p.units_per_package)) {\n    errors.push(\"invalid_units_per_package\");\n  }\n\n  // 4. Research key consistency\n  const expectedKey = [\n    p.asin,\n    p.supplier_id,\n    p.supplier_product_id,\n    p.quoted_quantity\n  ].join(\"_\");\n\n  if (p.research_key !== expectedKey) {\n    errors.push(\"research_key_mismatch\");\n  }\n\n  // 5. Currency and destination\n  if (p.currency !== \"USD\") {\n    errors.push(\"unsupported_currency\");\n  }\n\n  if (p.destination_country !== \"USA\") {\n    errors.push(\"unsupported_destination\");\n  }\n\n  // Pilot supports DAP quotations only\n  if (p.shipping_terms !== \"DAP\") {\n    errors.push(\"unsupported_shipping_terms\");\n  }\n\n  // 6. Lead time validation\n  if (!nonNegativeInteger(p.production_lead_time_days)) {\n    errors.push(\"invalid_production_lead_time\");\n  }\n\n  if (!nonNegativeInteger(p.shipping_lead_time_days)) {\n    errors.push(\"invalid_shipping_lead_time\");\n  }\n\n  // 7. Quotation validity\n  const quoteDate = new Date(p.quotation_date);\n  const expiryDate = new Date(p.quotation_expiry_date);\n\n  if (!validText(p.quotation_date) ||\n      !Number.isFinite(quoteDate.getTime())) {\n    errors.push(\"invalid_quotation_date\");\n  } else if (quoteDate > now) {\n    errors.push(\"future_quotation_date\");\n  }\n\n  if (!validText(p.quotation_expiry_date) ||\n      !Number.isFinite(expiryDate.getTime())) {\n    errors.push(\"invalid_expiry_date\");\n  } else {\n    if (expiryDate <= now) {\n      errors.push(\"quotation_expired\");\n    }\n\n    if (expiryDate <= quoteDate) {\n      errors.push(\"invalid_quotation_period\");\n    }\n  }\n\n  // 8. Data provenance\n  if (![\"mock\", \"live\"].includes(p.data_source)) {\n    errors.push(\"invalid_data_source\");\n  }\n\n  const validationPassed = errors.length === 0;\n\n  let status;\n\n  if (!validationPassed) {\n    status = \"validation_failed\";\n  } else if (p.data_source === \"mock\") {\n    status = \"mock_validated\";\n  } else {\n    status = \"pending_manual_verification\";\n  }\n\n  return {\n    json: {\n      ...p,\n\n      quotation_validation_passed: validationPassed,\n      validation_errors: errors,\n\n      quotation_verified: false,\n      verification_status: status,\n\n      verification_failure_reason:\n        errors.length > 0\n          ? errors.join(\",\")\n          : p.data_source === \"mock\"\n            ? \"mock_quotation_not_verifiable\"\n            : \"manual_verification_required\",\n\n      verified_at: null,\n      validated_at: now.toISOString(),\n\n      total_supplier_lead_time_days:\n        validationPassed\n          ? p.production_lead_time_days +\n            p.shipping_lead_time_days\n          : null,\n\n      purchase_ready: false\n    },\n    pairedItem: { item: index }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "0a510c81-06ad-443d-8db9-ed5ff402cc38",
+      "name": "Validate Supplier Quotation"
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map((item, index) => {\n  const p = item.json;\n\n  const { purchase_ready, ...record } = p;\n\n  return {\n    json: {\n      ...record,\n      validation_errors: JSON.stringify(\n        p.validation_errors ?? []\n      ),\n      quotation_cost_calculated_at:\n        p.quotation_cost_calculated_at ?? null\n    },\n    pairedItem: { item: index }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1104,
+        0
+      ],
+      "id": "ab08d862-10b1-4b57-a130-6c6460661c3b",
+      "name": "Prepare Quotation Records"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "5Ig2vcyYJpyu90hP",
+          "mode": "list",
+          "cachedResultName": "amazon_supplier_quotations",
+          "cachedResultUrl": "/projects/PKYlr4zAL4UxJa1W/datatables/5Ig2vcyYJpyu90hP"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "quotation_id",
+              "keyValue": "={{ $json.quotation_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {
+            "product_match_verified": false,
+            "quotation_verified": false,
+            "quotation_validation_passed": false,
+            "quotation_cost_ready": false,
+            "quotation_cost_verified": false
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "quotation_id",
+              "displayName": "quotation_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "research_key",
+              "displayName": "research_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "asin",
+              "displayName": "asin",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_id",
+              "displayName": "supplier_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_product_id",
+              "displayName": "supplier_product_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_name",
+              "displayName": "supplier_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quoted_unit_price",
+              "displayName": "quoted_unit_price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "currency",
+              "displayName": "currency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quoted_quantity",
+              "displayName": "quoted_quantity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "units_per_package",
+              "displayName": "units_per_package",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quoted_shipping_total",
+              "displayName": "quoted_shipping_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "shipping_terms",
+              "displayName": "shipping_terms",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "production_lead_time_days",
+              "displayName": "production_lead_time_days",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "shipping_lead_time_days",
+              "displayName": "shipping_lead_time_days",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quotation_date",
+              "displayName": "quotation_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quotation_expiry_date",
+              "displayName": "quotation_expiry_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quotation_source",
+              "displayName": "quotation_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "evidence_reference",
+              "displayName": "evidence_reference",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "data_source",
+              "displayName": "data_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "product_match_verified",
+              "displayName": "product_match_verified",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quotation_verified",
+              "displayName": "quotation_verified",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "verification_status",
+              "displayName": "verification_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "verification_failure_reason",
+              "displayName": "verification_failure_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "verified_at",
+              "displayName": "verified_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quotation_validation_passed",
+              "displayName": "quotation_validation_passed",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "validation_errors",
+              "displayName": "validation_errors",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "validated_at",
+              "displayName": "validated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total_supplier_lead_time_days",
+              "displayName": "total_supplier_lead_time_days",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "normalized_quoted_quantity",
+              "displayName": "normalized_quoted_quantity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "normalized_quoted_moq",
+              "displayName": "normalized_quoted_moq",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "normalized_quoted_unit_price",
+              "displayName": "normalized_quoted_unit_price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quoted_product_total",
+              "displayName": "quoted_product_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quoted_shipping_per_unit",
+              "displayName": "quoted_shipping_per_unit",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quoted_import_per_unit",
+              "displayName": "quoted_import_per_unit",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quoted_landed_cost",
+              "displayName": "quoted_landed_cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quoted_total_landed_cost",
+              "displayName": "quoted_total_landed_cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quotation_cost_ready",
+              "displayName": "quotation_cost_ready",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quotation_cost_source",
+              "displayName": "quotation_cost_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quotation_cost_verified",
+              "displayName": "quotation_cost_verified",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quotation_cost_failure_reason",
+              "displayName": "quotation_cost_failure_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quotation_cost_calculated_at",
+              "displayName": "quotation_cost_calculated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quoted_import_total",
+              "displayName": "quoted_import_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "destination_country",
+              "displayName": "destination_country",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "quoted_moq",
+              "displayName": "quoted_moq",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1328,
+        0
+      ],
+      "id": "d3f789f3-20b6-4c06-bb15-25d36028c245",
+      "name": "Upsert Supplier Quotation"
+    },
+    {
+      "parameters": {
+        "jsCode": "const round = (value, precision = 2) => {\n  const factor = 10 ** precision;\n  return Math.round((value + Number.EPSILON) * factor) / factor;\n};\n\nreturn $input.all().map((item, index) => {\n  const p = item.json;\n\n  const failed = reason => ({\n    json: {\n      ...p,\n      normalized_quoted_quantity: null,\n      normalized_quoted_moq: null,\n      normalized_quoted_unit_price: null,\n      quoted_product_total: null,\n      quoted_shipping_per_unit: null,\n      quoted_import_per_unit: null,\n      quoted_landed_cost: null,\n      quoted_total_landed_cost: null,\n      quotation_cost_ready: false,\n      quotation_cost_verified: false,\n      quotation_cost_source: null,\n      quotation_cost_failure_reason: reason,\n      purchase_ready: false\n    },\n    pairedItem: { item: index }\n  });\n\n  if (p.quotation_validation_passed !== true) {\n    return failed(\"quotation_validation_failed\");\n  }\n\n  // Normalize packages into individual units\n  const quantity =\n    p.quoted_quantity * p.units_per_package;\n\n  const moq =\n    p.quoted_moq * p.units_per_package;\n\n  const unitPrice =\n    p.quoted_unit_price / p.units_per_package;\n\n  // Calculate total expenses\n  const productTotal =\n    p.quoted_unit_price * p.quoted_quantity;\n\n  const shippingPerUnit =\n    p.quoted_shipping_total / quantity;\n\n  const importPerUnit =\n    p.quoted_import_total / quantity;\n\n  const totalLandedCost =\n    productTotal +\n    p.quoted_shipping_total +\n    p.quoted_import_total;\n\n  const landedCost = totalLandedCost / quantity;\n\n  if (!Number.isFinite(landedCost) || landedCost <= 0) {\n    return failed(\"invalid_landed_cost\");\n  }\n\n  return {\n    json: {\n      ...p,\n\n      normalized_quoted_quantity: quantity,\n      normalized_quoted_moq: moq,\n      normalized_quoted_unit_price: round(unitPrice, 4),\n\n      quoted_product_total: round(productTotal),\n      quoted_shipping_per_unit: round(shippingPerUnit, 4),\n      quoted_import_per_unit: round(importPerUnit, 4),\n\n      quoted_landed_cost: round(landedCost, 4),\n      quoted_total_landed_cost: round(totalLandedCost),\n\n      quotation_cost_ready: true,\n      quotation_cost_verified: false,\n\n      quotation_cost_source:\n        p.data_source === \"mock\"\n          ? \"mock_quotation\"\n          : \"unverified_quotation\",\n\n      quotation_cost_failure_reason: null,\n      quotation_cost_calculated_at:\n        new Date().toISOString(),\n\n      purchase_ready: false\n    },\n    pairedItem: { item: index }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        656,
+        0
+      ],
+      "id": "e3230fce-fb15-448f-bd33-8f9da51f262c",
+      "name": "Calculate Quotation Landed Cost"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "a7f1df5c-8dfb-4b4d-a98b-2e6624a26ffc",
+              "leftValue": "={{ $json.data_source }}",
+              "rightValue": "live",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            },
+            {
+              "id": "7aaca590-8bde-4ae3-9cbd-44b72044e306",
+              "leftValue": false,
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "62decaf9-0d0a-4b73-9bf9-1e02c74e4b7a",
+              "leftValue": "={{ $json.product_match_verified }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "68f57951-4260-4ef4-a4f1-199939be10ba",
+              "leftValue": "={{ $json.quotation_validation_passed }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "b2209b9e-f1ee-4291-9f38-ab312e86bcb8",
+              "leftValue": "={{ $json.quotation_cost_verified }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "e86d10bb-4bbd-4e59-bad3-14dc95712f02",
+              "leftValue": "={{ $json.quotation_cost_ready }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "84108d1f-0a20-4451-91fc-2824d5015460",
+              "leftValue": "={{ $json.verification_status }}",
+              "rightValue": "verified",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            },
+            {
+              "id": "eb7bbb15-d063-4126-a6ab-cf60cb4d0aea",
+              "leftValue": "={{ new Date($json.quotation_expiry_date).getTime() > Date.now() }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1504,
+        0
+      ],
+      "id": "546d5330-541d-4f47-ad7a-d4a7df453a09",
+      "name": "Check Commercial Verification"
+    },
+    {
+      "parameters": {
+        "jsCode": "const validText = v =>\n  typeof v === \"string\" && v.trim().length > 0;\n\nreturn $input.all().map((item, index) => {\n  const p = item.json;\n  const errors = [];\n\n  if (p.data_source !== \"live\") {\n    errors.push(\"mock_quotation_not_verifiable\");\n  }\n\n  if (p.quotation_validation_passed !== true) {\n    errors.push(\"quotation_validation_failed\");\n  }\n\n  if (p.quotation_cost_ready !== true) {\n    errors.push(\"quotation_cost_not_ready\");\n  }\n\n  if (p.manual_approval !== true) {\n    errors.push(\"manual_approval_required\");\n  }\n\n  if (p.product_match_verified !== true) {\n    errors.push(\"product_match_not_verified\");\n  }\n\n  if (!validText(p.evidence_reference) ||\n      /^mock/i.test(p.evidence_reference.trim())) {\n    errors.push(\"valid_evidence_required\");\n  }\n\n  if (!validText(p.verified_by)) {\n    errors.push(\"verifier_required\");\n  }\n\n  if (!validText(p.verification_notes)) {\n    errors.push(\"verification_notes_required\");\n  }\n\n  const expiry =\n    new Date(p.quotation_expiry_date).getTime();\n\n  if (!Number.isFinite(expiry) ||\n      expiry <= Date.now()) {\n    errors.push(\"quotation_expired_or_invalid\");\n  }\n\n  const verified = errors.length === 0;\n\n  let status;\n\n  if (verified) {\n    status = \"verified\";\n  } else if (p.quotation_validation_passed !== true) {\n    status = \"validation_failed\";\n  } else if (p.data_source === \"mock\") {\n    status = \"mock_validated\";\n  } else {\n    status = \"pending_manual_verification\";\n  }\n\n  return {\n    json: {\n      ...p,\n\n      manual_approval: p.manual_approval === true,\n      verified_by: p.verified_by ?? null,\n      verification_notes: p.verification_notes ?? null,\n\n      quotation_verified: verified,\n      quotation_cost_verified: verified,\n\n      quotation_cost_source: verified\n        ? \"verified_quotation\"\n        : p.quotation_cost_source,\n\n      verification_status: status,\n\n      verification_failure_reason: verified\n        ? null\n        : errors.join(\",\"),\n\n      verified_at: verified\n        ? new Date().toISOString()\n        : null,\n\n      purchase_ready: false\n    },\n    pairedItem: { item: index }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "id": "8cca29df-6a9b-4258-aebc-7ee52abef56b",
+      "name": "Apply Commercial Verification"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "NnnxObnB7cVw5T1N",
+          "mode": "list",
+          "cachedResultName": "live_supplier_research",
+          "cachedResultUrl": "/projects/PKYlr4zAL4UxJa1W/datatables/NnnxObnB7cVw5T1N"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "research_key",
+              "keyValue": "={{ $json.research_key }}"
+            },
+            {
+              "keyValue": "={{ $json.asin }}"
+            },
+            {
+              "keyName": "supplier_id",
+              "keyValue": "={{ $json.supplier_id }}"
+            },
+            {
+              "keyName": "supplier_product_id",
+              "keyValue": "={{ $json.supplier_product_id }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1728,
+        -64
+      ],
+      "id": "3ed75297-293f-4465-a1ac-5f3327c6be91",
+      "name": "Get Matching Supplier Record",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const quotations = $(\"Check Commercial Verification\")\n  .all(0)\n  .map(item => item.json);\n\nconst suppliers = $input.all()\n  .map(item => item.json);\n\nconst round = v =>\n  Math.round((v + Number.EPSILON) * 10000) / 10000;\n\nreturn quotations.map(q => {\n\n  const failed = reason => ({\n    json: {\n      research_key: q.research_key,\n      quotation_id: q.quotation_id,\n      supplier_update_ready: false,\n      supplier_update_failure_reason: reason,\n      purchase_ready: false\n    }\n  });\n\n  // 1. Confirm commercial verification\n  if (\n    q.data_source !== \"live\" ||\n    q.quotation_verified !== true ||\n    q.quotation_cost_verified !== true ||\n    q.product_match_verified !== true ||\n    q.quotation_validation_passed !== true ||\n    q.quotation_cost_ready !== true ||\n    q.manual_approval !== true ||\n    q.verification_status !== \"verified\"\n  ) {\n    return failed(\"quotation_not_verified\");\n  }\n\n  // 2. Check quotation expiration\n  const expiry =\n    new Date(q.quotation_expiry_date).getTime();\n\n  if (!Number.isFinite(expiry) ||\n      expiry <= Date.now()) {\n    return failed(\"quotation_expired\");\n  }\n\n  // 3. Match supplier identity\n  const matches = suppliers.filter(s =>\n    s.research_key === q.research_key &&\n    s.asin === q.asin &&\n    s.supplier_id === q.supplier_id &&\n    s.supplier_product_id === q.supplier_product_id\n  );\n\n  if (matches.length !== 1) {\n    return failed(\n      matches.length === 0\n        ? \"supplier_record_not_found\"\n        : \"duplicate_supplier_records\"\n    );\n  }\n\n  const s = matches[0];\n\n  // 4. Validate quantity and currency\n  if (\n    s.target_order_quantity !== q.quoted_quantity ||\n    s.normalized_target_order_quantity !==\n      q.normalized_quoted_quantity\n  ) {\n    return failed(\"quantity_mismatch\");\n  }\n\n  if (\n    s.normalized_currency !== q.currency\n  ) {\n    return failed(\"currency_mismatch\");\n  }\n\n  if (\n    s.unit_normalization_ready !== true ||\n    s.units_per_package !== q.units_per_package\n  ) {\n    return failed(\"unit_normalization_mismatch\");\n  }\n\n  if (\n    !Number.isInteger(q.normalized_quoted_moq) ||\n    q.normalized_quoted_moq <= 0 ||\n    q.normalized_quoted_quantity <\n      q.normalized_quoted_moq\n  ) {\n    return failed(\"invalid_moq\");\n  }\n\n  // 5. Validate financial values\n  const costs = [\n    q.normalized_quoted_unit_price,\n    q.quoted_shipping_per_unit,\n    q.quoted_import_per_unit,\n    q.quoted_landed_cost\n  ];\n\n  if (costs.some(v =>\n    typeof v !== \"number\" ||\n    !Number.isFinite(v) ||\n    v < 0\n  )) {\n    return failed(\"invalid_quotation_costs\");\n  }\n\n  if (\n    q.normalized_quoted_unit_price <= 0 ||\n    q.quoted_landed_cost <= 0\n  ) {\n    return failed(\"invalid_landed_cost\");\n  }\n\n  const calculatedLandedCost = round(\n    q.normalized_quoted_unit_price +\n    q.quoted_shipping_per_unit +\n    q.quoted_import_per_unit\n  );\n\n  if (\n    Math.abs(\n      calculatedLandedCost - q.quoted_landed_cost\n    ) > 0.0002\n  ) {\n    return failed(\"landed_cost_mismatch\");\n  }\n\n  // 6. Prepare proposed supplier update\n  return {\n    json: {\n      research_key: s.research_key,\n      asin: s.asin,\n      supplier_id: s.supplier_id,\n      supplier_product_id: s.supplier_product_id,\n\n      quotation_id: q.quotation_id,\n      quotation_expiry_date: q.quotation_expiry_date,\n      quotation_evidence_reference: q.evidence_reference,\n\n      normalized_unit_price:\n        q.normalized_quoted_unit_price,\n\n      normalized_moq:\n        q.normalized_quoted_moq,\n\n      shipping_cost:\n        q.quoted_shipping_per_unit,\n\n      import_cost:\n        q.quoted_import_per_unit,\n\n      landed_cost:\n        q.quoted_landed_cost,\n\n      estimated_landed_cost:\n        s.estimated_landed_cost ?? null,\n\n      production_lead_time_days:\n        q.production_lead_time_days,\n\n      shipping_lead_time_days:\n        q.shipping_lead_time_days,\n\n      total_supplier_lead_time_days:\n        q.total_supplier_lead_time_days,\n\n      cost_source: \"verified\",\n      costs_verified: true,\n      landed_cost_ready: true,\n      landed_cost_verified: true,\n\n      supplier_update_ready: true,\n      supplier_update_failure_reason: null,\n\n      supplier_update_prepared_at:\n        new Date().toISOString(),\n\n      purchase_ready: false\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1952,
+        -64
+      ],
+      "id": "e5994ab7-7a8a-4ea0-8b0b-b87265843b2c",
+      "name": "Prepare Verified Supplier Update"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "bef9299a-40a0-4db7-a9fe-c85fc367397f",
+              "leftValue": "={{ $json.supplier_update_ready }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "6ae211f5-c127-41e1-8333-fa426401f474",
+              "leftValue": "={{ $json.costs_verified }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "c0f46c92-e5ea-460b-9dfb-10b6522b62e2",
+              "leftValue": "={{ $json.landed_cost_verified }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2176,
+        -64
+      ],
+      "id": "e2fd57e7-52fc-4eb8-8994-174387ab4573",
+      "name": "Check Supplier Update Readiness"
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map((item, index) => {\n  const p = item.json;\n\n  return {\n    json: {\n      ...p,\n      integration_mode: \"dry_run\",\n      supplier_database_updated: false,\n      integration_status: \"ready_for_review\",\n      purchase_ready: false\n    },\n    pairedItem: { item: index }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        -64
+      ],
+      "id": "6ed5fc69-69a9-48cd-9ee2-1aa3ec827a28",
+      "name": "Preview Verified Supplier Update"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Generate Mock Supplier Quotation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Mock Supplier Quotation": {
+      "main": [
+        [
+          {
+            "node": "Validate Supplier Quotation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Supplier Quotation": {
+      "main": [
+        [
+          {
+            "node": "Calculate Quotation Landed Cost",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Quotation Records": {
+      "main": [
+        [
+          {
+            "node": "Upsert Supplier Quotation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Supplier Quotation": {
+      "main": [
+        [
+          {
+            "node": "Check Commercial Verification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Quotation Landed Cost": {
+      "main": [
+        [
+          {
+            "node": "Apply Commercial Verification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Commercial Verification": {
+      "main": [
+        [
+          {
+            "node": "Prepare Quotation Records",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Commercial Verification": {
+      "main": [
+        [
+          {
+            "node": "Get Matching Supplier Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Matching Supplier Record": {
+      "main": [
+        [
+          {
+            "node": "Prepare Verified Supplier Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Verified Supplier Update": {
+      "main": [
+        [
+          {
+            "node": "Check Supplier Update Readiness",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Supplier Update Readiness": {
+      "main": [
+        [
+          {
+            "node": "Preview Verified Supplier Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "e6f57688-8d5b-4dcf-8322-98fa5558baf2",
+  "meta": {
+    "instanceId": "84ba545ea852cef777dd475ac3a74869944805f76b570a8b47d1c485b8211a5a"
+  },
+  "nodeGroups": [],
+  "id": "iCgbA0KmXc0CRwqg",
+  "tags": []
+}

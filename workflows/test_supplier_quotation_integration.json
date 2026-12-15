@@ -1,0 +1,127 @@
+{
+  "name": "TEST - Supplier Quotation Integration",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "adcf33db-24aa-4d9e-83bf-593ef2ad5f4c",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "jsCode": "const quotation = {\n  quotation_id: \"FIXTURE_QUOTE_001\",\n  research_key: \"TEST001_215261497_1601367652450_100\",\n  asin: \"TEST001\",\n  supplier_id: \"215261497\",\n  supplier_product_id: \"1601367652450\",\n\n  quoted_quantity: 100,\n  normalized_quoted_quantity: 100,\n  normalized_quoted_moq: 50,\n  units_per_package: 1,\n  currency: \"USD\",\n\n  normalized_quoted_unit_price: 4.20,\n  quoted_shipping_per_unit: 3,\n  quoted_import_per_unit: 1.80,\n  quoted_landed_cost: 9,\n\n  production_lead_time_days: 15,\n  shipping_lead_time_days: 25,\n  total_supplier_lead_time_days: 40,\n\n  quotation_expiry_date: new Date(\n    Date.now() + 30 * 86400000\n  ).toISOString(),\n\n  evidence_reference: \"TEST_FIXTURE_ONLY\",\n\n  // Simulated verification flags for unit testing\n  data_source: \"live\",\n  quotation_verified: true,\n  quotation_cost_verified: true,\n  product_match_verified: true,\n  quotation_validation_passed: true,\n  quotation_cost_ready: true,\n  manual_approval: true,\n  verification_status: \"verified\",\n\n  test_fixture: true,\n  purchase_ready: false\n};\n\nconst supplier = {\n  research_key: quotation.research_key,\n  asin: quotation.asin,\n  supplier_id: quotation.supplier_id,\n  supplier_product_id: quotation.supplier_product_id,\n\n  target_order_quantity: 100,\n  normalized_target_order_quantity: 100,\n  normalized_currency: \"USD\",\n  units_per_package: 1,\n  unit_normalization_ready: true,\n\n  estimated_landed_cost: 7.38,\n  landed_cost: null,\n  costs_verified: false\n};\n\nreturn [{\n  json: {\n    quotation,\n    supplier,\n    test_fixture: true\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "7e9f435c-3135-4d75-af78-88e2828a8630",
+      "name": "Generate Integration Test Fixtures"
+    },
+    {
+      "parameters": {
+        "jsCode": "const p = $input.first().json;\n\nif (\n  p.test_fixture !== true ||\n  p.integration_mode !== \"dry_run\" ||\n  p.supplier_update_ready !== true\n) {\n  throw new Error(\"Invalid integration test fixture\");\n}\n\nreturn [{\n  json: {\n    asin: p.asin,\n    supplier_id: p.supplier_id,\n    supplier_product_id: p.supplier_product_id,\n\n    selling_price: 29.99,\n    sourcing_cost: p.landed_cost,\n    sourcing_cost_source: \"verified\",\n\n    referral_fee: 4.50,\n    fba_fee: 5,\n    shipping_cost: 1.50,\n    other_costs: 1,\n\n    currency: \"USD\",\n    supplier_currency: \"USD\",\n\n    target_order_quantity: 100,\n    moq: p.normalized_moq,\n\n    profitability_mode: \"verified\",\n    allow_estimated_costs: false,\n    require_verified_costs: true,\n\n    costs_verified: true,\n    product_data_source: \"verified\",\n    fee_data_source: \"verified\",\n\n    failure_reason: null,\n    test_fixture: true,\n    integration_mode: \"dry_run\",\n    purchase_ready: false\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "7991e7f2-c425-45c4-8675-416cd75ed973",
+      "name": "Prepare Profitability Test"
+    },
+    {
+      "parameters": {
+        "jsCode": "const fixture = $input.first().json;\n\nif (fixture.test_fixture !== true) {\n  throw new Error(\"Only isolated test fixtures are allowed\");\n}\n\nconst quotations = [fixture.quotation];\nconst suppliers = [fixture.supplier];\n\nconst round = v =>\n  Math.round((v + Number.EPSILON) * 10000) / 10000;\n\nreturn quotations.map(q => {\n\n  const failed = reason => ({\n    json: {\n      research_key: q.research_key,\n      quotation_id: q.quotation_id,\n      supplier_update_ready: false,\n      supplier_update_failure_reason: reason,\n      test_fixture: true,\n      integration_mode: \"dry_run\",\n      purchase_ready: false\n    }\n  });\n\n  // 1. Confirm simulated commercial verification\n  if (\n    q.data_source !== \"live\" ||\n    q.quotation_verified !== true ||\n    q.quotation_cost_verified !== true ||\n    q.product_match_verified !== true ||\n    q.quotation_validation_passed !== true ||\n    q.quotation_cost_ready !== true ||\n    q.manual_approval !== true ||\n    q.verification_status !== \"verified\"\n  ) {\n    return failed(\"quotation_not_verified\");\n  }\n\n  // 2. Check expiration\n  const expiry =\n    new Date(q.quotation_expiry_date).getTime();\n\n  if (!Number.isFinite(expiry) ||\n      expiry <= Date.now()) {\n    return failed(\"quotation_expired\");\n  }\n\n  // 3. Match supplier identity\n  const matches = suppliers.filter(s =>\n    s.research_key === q.research_key &&\n    s.asin === q.asin &&\n    s.supplier_id === q.supplier_id &&\n    s.supplier_product_id === q.supplier_product_id\n  );\n\n  if (matches.length !== 1) {\n    return failed(\n      matches.length === 0\n        ? \"supplier_record_not_found\"\n        : \"duplicate_supplier_records\"\n    );\n  }\n\n  const s = matches[0];\n\n  // 4. Validate quantity and currency\n  if (\n    s.target_order_quantity !== q.quoted_quantity ||\n    s.normalized_target_order_quantity !==\n      q.normalized_quoted_quantity\n  ) {\n    return failed(\"quantity_mismatch\");\n  }\n\n  if (s.normalized_currency !== q.currency) {\n    return failed(\"currency_mismatch\");\n  }\n\n  if (\n    s.unit_normalization_ready !== true ||\n    s.units_per_package !== q.units_per_package\n  ) {\n    return failed(\"unit_normalization_mismatch\");\n  }\n\n  if (\n    !Number.isInteger(q.normalized_quoted_moq) ||\n    q.normalized_quoted_moq <= 0 ||\n    q.normalized_quoted_quantity <\n      q.normalized_quoted_moq\n  ) {\n    return failed(\"invalid_moq\");\n  }\n\n  // 5. Validate financial values\n  const costs = [\n    q.normalized_quoted_unit_price,\n    q.quoted_shipping_per_unit,\n    q.quoted_import_per_unit,\n    q.quoted_landed_cost\n  ];\n\n  if (costs.some(v =>\n    typeof v !== \"number\" ||\n    !Number.isFinite(v) ||\n    v < 0\n  )) {\n    return failed(\"invalid_quotation_costs\");\n  }\n\n  if (\n    q.normalized_quoted_unit_price <= 0 ||\n    q.quoted_landed_cost <= 0\n  ) {\n    return failed(\"invalid_landed_cost\");\n  }\n\n  const calculatedLandedCost = round(\n    q.normalized_quoted_unit_price +\n    q.quoted_shipping_per_unit +\n    q.quoted_import_per_unit\n  );\n\n  if (\n    Math.abs(\n      calculatedLandedCost - q.quoted_landed_cost\n    ) > 0.0002\n  ) {\n    return failed(\"landed_cost_mismatch\");\n  }\n\n  // 6. Prepare simulated supplier update\n  return {\n    json: {\n      research_key: s.research_key,\n      asin: s.asin,\n      supplier_id: s.supplier_id,\n      supplier_product_id: s.supplier_product_id,\n\n      quotation_id: q.quotation_id,\n      quotation_expiry_date: q.quotation_expiry_date,\n      quotation_evidence_reference: q.evidence_reference,\n\n      normalized_unit_price:\n        q.normalized_quoted_unit_price,\n\n      normalized_moq:\n        q.normalized_quoted_moq,\n\n      shipping_cost:\n        q.quoted_shipping_per_unit,\n\n      import_cost:\n        q.quoted_import_per_unit,\n\n      landed_cost:\n        q.quoted_landed_cost,\n\n      estimated_landed_cost:\n        s.estimated_landed_cost ?? null,\n\n      production_lead_time_days:\n        q.production_lead_time_days,\n\n      shipping_lead_time_days:\n        q.shipping_lead_time_days,\n\n      total_supplier_lead_time_days:\n        q.total_supplier_lead_time_days,\n\n      cost_source: \"verified\",\n      costs_verified: true,\n      landed_cost_ready: true,\n      landed_cost_verified: true,\n\n      supplier_update_ready: true,\n      supplier_update_failure_reason: null,\n\n      supplier_update_prepared_at:\n        new Date().toISOString(),\n\n      test_fixture: true,\n      integration_mode: \"dry_run\",\n      purchase_ready: false\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "345630f6-98b6-458b-bc50-0a5bd0c2616c",
+      "name": "Test Supplier Integration"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst round = n => Number(n.toFixed(2));\n\nconst financialFields = [\n  \"selling_price\",\n  \"sourcing_cost\",\n  \"referral_fee\",\n  \"fba_fee\",\n  \"shipping_cost\",\n  \"other_costs\"\n];\n\nreturn $input.all().map((item, index) => {\n  const p = item.json;\n\n  const insufficientData = reason => ({\n    json: {\n      ...p,\n      total_cost: null,\n      net_profit: null,\n      profit_margin: null,\n      roi: null,\n      inventory_roi: null,\n      estimated_batch_revenue: null,\n      estimated_batch_cost: null,\n      estimated_batch_profit: null,\n      referral_fee_rate: null,\n      break_even_price: null,\n      profitability_status: \"insufficient_data\",\n      cost_source: null,\n      profitability_verified: false,\n      ranking_eligible: false,\n      failure_reason: reason,\n      purchase_ready: false,\n      calculated_at: new Date().toISOString()\n    },\n    pairedItem: { item: index }\n  });\n\n  if (p.failure_reason) {\n    return insufficientData(p.failure_reason);\n  }\n\n  const invalidFields = financialFields.filter(field =>\n    typeof p[field] !== \"number\" ||\n    !Number.isFinite(p[field]) ||\n    p[field] < 0\n  );\n\n  if (invalidFields.length > 0) {\n    return insufficientData(\n      \"invalid_fields:\" + invalidFields.join(\",\")\n    );\n  }\n\n  if (p.selling_price <= 0 || p.sourcing_cost <= 0) {\n    return insufficientData(\"invalid_price_or_cost\");\n  }\n\n  const quantity = p.target_order_quantity;\n  const moq = p.moq;\n\n  if (\n    !Number.isInteger(quantity) ||\n    !Number.isInteger(moq) ||\n    moq <= 0 ||\n    quantity < moq\n  ) {\n    return insufficientData(\"invalid_order_quantity\");\n  }\n\n  if (p.currency !== p.supplier_currency) {\n    return insufficientData(\"currency_mismatch\");\n  }\n\n  if (![\"simulation\", \"verified\"].includes(\n    p.profitability_mode\n  )) {\n    return insufficientData(\"invalid_profitability_mode\");\n  }\n\n  if (\n    p.profitability_mode === \"verified\" &&\n    (\n      p.costs_verified !== true ||\n      p.sourcing_cost_source !== \"verified\" ||\n      p.product_data_source !== \"verified\" ||\n      p.fee_data_source !== \"verified\"\n    )\n  ) {\n    return insufficientData(\"unverified_financial_inputs\");\n  }\n\n  if (\n    p.profitability_mode === \"simulation\" &&\n    p.allow_estimated_costs !== true\n  ) {\n    return insufficientData(\"estimated_costs_not_allowed\");\n  }\n\n  const totalCost =\n    p.sourcing_cost +\n    p.referral_fee +\n    p.fba_fee +\n    p.shipping_cost +\n    p.other_costs;\n\n  const netProfit = p.selling_price - totalCost;\n  const profitMargin = (netProfit / p.selling_price) * 100;\n  const roi = (netProfit / totalCost) * 100;\n  const inventoryROI = (netProfit / p.sourcing_cost) * 100;\n\n  const requiredCapital = p.sourcing_cost * quantity;\n  const minimumCapital = p.sourcing_cost * moq;\n  const batchRevenue = p.selling_price * quantity;\n  const batchCost = totalCost * quantity;\n  const batchProfit = netProfit * quantity;\n\n  const referralFeeRate = p.referral_fee / p.selling_price;\n  const fixedCosts = totalCost - p.referral_fee;\n\n  const breakEvenPrice =\n    referralFeeRate < 1\n      ? Math.ceil(\n          (fixedCosts / (1 - referralFeeRate)) * 100\n        ) / 100\n      : null;\n\n  let status;\n\n  if (netProfit <= 0) {\n    status = \"unprofitable\";\n  } else if (profitMargin >= 25 && roi >= 30) {\n    status = \"high_potential\";\n  } else if (profitMargin >= 15) {\n    status = \"moderate_potential\";\n  } else {\n    status = \"low_potential\";\n  }\n\n  const verified =\n    p.profitability_mode === \"verified\" &&\n    p.costs_verified === true &&\n    p.sourcing_cost_source === \"verified\" &&\n    p.product_data_source === \"verified\" &&\n    p.fee_data_source === \"verified\";\n\n  return {\n    json: {\n      ...p,\n      total_cost: round(totalCost),\n      net_profit: round(netProfit),\n      profit_margin: round(profitMargin),\n      roi: round(roi),\n      inventory_roi: round(inventoryROI),\n      required_inventory_capital: round(requiredCapital),\n      minimum_inventory_capital: round(minimumCapital),\n      estimated_batch_revenue: round(batchRevenue),\n      estimated_batch_cost: round(batchCost),\n      estimated_batch_profit: round(batchProfit),\n      referral_fee_rate: round(referralFeeRate * 100),\n      break_even_price: breakEvenPrice,\n      profitability_status: status,\n      profitability_verified: verified,\n      ranking_eligible: verified && netProfit > 0,\n      cost_source: verified ? \"verified\" : \"simulation\",\n      failure_reason: null,\n      purchase_ready: false,\n      calculated_at: new Date().toISOString()\n    },\n    pairedItem: { item: index }\n  };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ],
+      "id": "82c7460d-6864-4b8a-84a1-0e34526a7b7e",
+      "name": "Test Calculate Profitability"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Generate Integration Test Fixtures",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Integration Test Fixtures": {
+      "main": [
+        [
+          {
+            "node": "Test Supplier Integration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test Supplier Integration": {
+      "main": [
+        [
+          {
+            "node": "Prepare Profitability Test",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Profitability Test": {
+      "main": [
+        [
+          {
+            "node": "Test Calculate Profitability",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "3efeefe7-eb71-4b51-9517-42880c267b5d",
+  "meta": {
+    "instanceId": "84ba545ea852cef777dd475ac3a74869944805f76b570a8b47d1c485b8211a5a"
+  },
+  "nodeGroups": [],
+  "id": "cgN9ISojizZrxJP7",
+  "tags": []
+}
