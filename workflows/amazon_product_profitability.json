@@ -14,12 +14,12 @@
     },
     {
       "parameters": {
-        "jsCode": "return $input.all().map((item, index) => {\n\n  const p = item.json;\n\n  const round = n =>\n    n === null ? null : Number(n.toFixed(2));\n\n  const isValidNumber = v =>\n    v != null &&\n    typeof v !== 'boolean' &&\n    String(v).trim() !== '' &&\n    Number.isFinite(Number(v)) &&\n    Number(v) >= 0;\n\n  const fields = [\n    'selling_price',\n    'sourcing_cost',\n    'referral_fee',\n    'fba_fee',\n    'shipping_cost',\n    'other_costs'\n  ];\n\n  // Validate financial inputs\n  const invalid = fields.some(\n    f => !isValidNumber(p[f])\n  );\n\n  if (invalid || Number(p.selling_price) <= 0) {\n    return {\n      json: {\n        ...p,\n        total_cost: null,\n        net_profit: null,\n        profit_margin: null,\n        roi: null,\n        inventory_roi: null,\n        required_inventory_capital: null,\n        estimated_batch_revenue: null,\n        estimated_batch_cost: null,\n        estimated_batch_profit: null,\n        referral_fee_rate: null,\n        break_even_price: null,\n        profitability_status: 'insufficient_data',\n        calculated_at: new Date().toISOString()\n      },\n      pairedItem: { item: index }\n    };\n  }\n\n  // Extract financial inputs\n  const sellingPrice = Number(p.selling_price);\n  const sourcingCost = Number(p.sourcing_cost);\n  const referralFee = Number(p.referral_fee);\n  const fbaFee = Number(p.fba_fee);\n  const shippingCost = Number(p.shipping_cost);\n  const otherCosts = Number(p.other_costs);\n\n  // Validate MOQ\n  const moq =\n    isValidNumber(p.moq) &&\n    Number.isInteger(Number(p.moq)) &&\n    Number(p.moq) > 0\n      ? Number(p.moq)\n      : null;\n\n  // Calculate total unit cost\n  const totalCost =\n    sourcingCost +\n    referralFee +\n    fbaFee +\n    shippingCost +\n    otherCosts;\n\n  // Calculate unit profitability\n  const netProfit = sellingPrice - totalCost;\n\n  const profitMargin =\n    (netProfit / sellingPrice) * 100;\n\n  const roi = totalCost > 0\n    ? (netProfit / totalCost) * 100\n    : null;\n\n  // Calculate inventory ROI\n  const inventoryROI = sourcingCost > 0\n    ? (netProfit / sourcingCost) * 100\n    : null;\n\n  // Calculate batch financial metrics\n  const requiredCapital = moq !== null\n    ? sourcingCost * moq\n    : null;\n\n  const batchRevenue = moq !== null\n    ? sellingPrice * moq\n    : null;\n\n  const batchCost = moq !== null\n    ? totalCost * moq\n    : null;\n\n  const batchProfit = moq !== null\n    ? netProfit * moq\n    : null;\n\n  // Infer referral fee rate\n  const referralFeeRate =\n    referralFee / sellingPrice;\n\n  // Calculate break-even price\n  const fixedCosts =\n    sourcingCost +\n    fbaFee +\n    shippingCost +\n    otherCosts;\n\n  const breakEvenPrice = referralFeeRate < 1\n    ? fixedCosts / (1 - referralFeeRate)\n    : null;\n\n  // Preserve existing profitability thresholds\n  let status;\n\n  if (netProfit <= 0) {\n    status = 'unprofitable';\n  } else if (\n    profitMargin >= 25 &&\n    roi !== null &&\n    roi >= 30\n  ) {\n    status = 'high_potential';\n  } else if (profitMargin >= 15) {\n    status = 'moderate_potential';\n  } else {\n    status = 'low_potential';\n  }\n\n  // Return enriched profitability record\n  return {\n    json: {\n      ...p,\n      total_cost: round(totalCost),\n      net_profit: round(netProfit),\n      profit_margin: round(profitMargin),\n      roi: round(roi),\n      inventory_roi: round(inventoryROI),\n      required_inventory_capital:\n        round(requiredCapital),\n      estimated_batch_revenue:\n        round(batchRevenue),\n      estimated_batch_cost:\n        round(batchCost),\n      estimated_batch_profit:\n        round(batchProfit),\n      referral_fee_rate:\n        round(referralFeeRate * 100),\n      break_even_price:\n        breakEvenPrice === null\n          ? null\n          : Math.ceil(breakEvenPrice * 100) / 100,\n      profitability_status: status,\n      calculated_at: new Date().toISOString()\n    },\n    pairedItem: { item: index }\n  };\n});"
+        "jsCode": "\nconst round = n => Number(n.toFixed(2));\n\nconst financialFields = [\n  \"selling_price\",\n  \"sourcing_cost\",\n  \"referral_fee\",\n  \"fba_fee\",\n  \"shipping_cost\",\n  \"other_costs\"\n];\n\nreturn $input.all().map((item, index) => {\n  const p = item.json;\n\n  const insufficientData = reason => ({\n    json: {\n      ...p,\n      total_cost: null,\n      net_profit: null,\n      profit_margin: null,\n      roi: null,\n      inventory_roi: null,\n      estimated_batch_revenue: null,\n      estimated_batch_cost: null,\n      estimated_batch_profit: null,\n      referral_fee_rate: null,\n      break_even_price: null,\n      profitability_status: \"insufficient_data\",\n      cost_source: null,\n      profitability_verified: false,\n      ranking_eligible: false,\n      failure_reason: reason,\n      purchase_ready: false,\n      calculated_at: new Date().toISOString()\n    },\n    pairedItem: { item: index }\n  });\n\n  if (p.failure_reason) {\n    return insufficientData(p.failure_reason);\n  }\n\n  const invalidFields = financialFields.filter(field =>\n    typeof p[field] !== \"number\" ||\n    !Number.isFinite(p[field]) ||\n    p[field] < 0\n  );\n\n  if (invalidFields.length > 0) {\n    return insufficientData(\n      \"invalid_fields:\" + invalidFields.join(\",\")\n    );\n  }\n\n  if (p.selling_price <= 0 || p.sourcing_cost <= 0) {\n    return insufficientData(\"invalid_price_or_cost\");\n  }\n\n  const quantity = p.target_order_quantity;\n  const moq = p.moq;\n\n  if (\n    !Number.isInteger(quantity) ||\n    !Number.isInteger(moq) ||\n    moq <= 0 ||\n    quantity < moq\n  ) {\n    return insufficientData(\"invalid_order_quantity\");\n  }\n\n  if (p.currency !== p.supplier_currency) {\n    return insufficientData(\"currency_mismatch\");\n  }\n\n  if (![\"simulation\", \"verified\"].includes(\n    p.profitability_mode\n  )) {\n    return insufficientData(\"invalid_profitability_mode\");\n  }\n\n  if (\n    p.profitability_mode === \"verified\" &&\n    (\n      p.costs_verified !== true ||\n      p.sourcing_cost_source !== \"verified\" ||\n      p.product_data_source !== \"verified\" ||\n      p.fee_data_source !== \"verified\"\n    )\n  ) {\n    return insufficientData(\"unverified_financial_inputs\");\n  }\n\n  if (\n    p.profitability_mode === \"simulation\" &&\n    p.allow_estimated_costs !== true\n  ) {\n    return insufficientData(\"estimated_costs_not_allowed\");\n  }\n\n  const totalCost =\n    p.sourcing_cost +\n    p.referral_fee +\n    p.fba_fee +\n    p.shipping_cost +\n    p.other_costs;\n\n  const netProfit = p.selling_price - totalCost;\n  const profitMargin = (netProfit / p.selling_price) * 100;\n  const roi = (netProfit / totalCost) * 100;\n  const inventoryROI = (netProfit / p.sourcing_cost) * 100;\n\n  const requiredCapital = p.sourcing_cost * quantity;\n  const minimumCapital = p.sourcing_cost * moq;\n  const batchRevenue = p.selling_price * quantity;\n  const batchCost = totalCost * quantity;\n  const batchProfit = netProfit * quantity;\n\n  const referralFeeRate = p.referral_fee / p.selling_price;\n  const fixedCosts = totalCost - p.referral_fee;\n\n  const breakEvenPrice =\n    referralFeeRate < 1\n      ? Math.ceil(\n          (fixedCosts / (1 - referralFeeRate)) * 100\n        ) / 100\n      : null;\n\n  let status;\n\n  if (netProfit <= 0) {\n    status = \"unprofitable\";\n  } else if (profitMargin >= 25 && roi >= 30) {\n    status = \"high_potential\";\n  } else if (profitMargin >= 15) {\n    status = \"moderate_potential\";\n  } else {\n    status = \"low_potential\";\n  }\n\n  const verified =\n    p.profitability_mode === \"verified\" &&\n    p.costs_verified === true &&\n    p.sourcing_cost_source === \"verified\" &&\n    p.product_data_source === \"verified\" &&\n    p.fee_data_source === \"verified\";\n\n  return {\n    json: {\n      ...p,\n      total_cost: round(totalCost),\n      net_profit: round(netProfit),\n      profit_margin: round(profitMargin),\n      roi: round(roi),\n      inventory_roi: round(inventoryROI),\n      required_inventory_capital: round(requiredCapital),\n      minimum_inventory_capital: round(minimumCapital),\n      estimated_batch_revenue: round(batchRevenue),\n      estimated_batch_cost: round(batchCost),\n      estimated_batch_profit: round(batchProfit),\n      referral_fee_rate: round(referralFeeRate * 100),\n      break_even_price: breakEvenPrice,\n      profitability_status: status,\n      profitability_verified: verified,\n      ranking_eligible: verified && netProfit > 0,\n      cost_source: verified ? \"verified\" : \"simulation\",\n      failure_reason: null,\n      purchase_ready: false,\n      calculated_at: new Date().toISOString()\n    },\n    pairedItem: { item: index }\n  };\n});\n"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        752,
+        976,
         0
       ],
       "id": "13d67fe0-2f73-4f8b-b26e-326a9b24e062",
@@ -39,12 +39,6 @@
               "id": "265221f0-d759-4cb2-a10d-63b15cdf6b6e",
               "name": "selling_price",
               "value": 29.99,
-              "type": "number"
-            },
-            {
-              "id": "18b2951b-c76f-4d2b-8e73-d909284012ed",
-              "name": "sourcing_cost",
-              "value": 8,
               "type": "number"
             },
             {
@@ -72,10 +66,70 @@
               "type": "number"
             },
             {
-              "id": "3329fcb5-fbb7-413f-901c-4be1eba1b192",
-              "name": "cost_source",
-              "value": "estimated",
+              "id": "3c45ee17-8ed8-45f2-9eda-bab068d050c8",
+              "name": "referral_fee",
+              "value": 4.5,
+              "type": "number"
+            },
+            {
+              "id": "6a5d4fa3-c2da-4786-8e65-9cc27675909e",
+              "name": "fba_fee",
+              "value": 5,
+              "type": "number"
+            },
+            {
+              "id": "bec33f91-281d-4240-a38f-9da99ff059cb",
+              "name": "shipping_cost",
+              "value": 1.5,
+              "type": "number"
+            },
+            {
+              "id": "7f59d9d2-0de1-44e5-b1ce-0274d151a260",
+              "name": "currency",
+              "value": "USD",
               "type": "string"
+            },
+            {
+              "id": "050684d2-e778-4813-a875-aea6c1b28ccd",
+              "name": "target_order_quantity",
+              "value": 100,
+              "type": "number"
+            },
+            {
+              "id": "2e6077ed-48ae-466e-bc09-0128729722f1",
+              "name": "profitability_mode",
+              "value": "simulation",
+              "type": "string"
+            },
+            {
+              "id": "9c0ec87b-f07f-4da0-88d4-6bc28739fb22",
+              "name": "allow_estimated_costs",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "268a69d8-4e84-4292-bae7-d664c5342ce2",
+              "name": "require_verified_costs",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "7a477c41-1b0e-4fbb-b9b7-85dd00163673",
+              "name": "product_data_source",
+              "value": "mock",
+              "type": "string"
+            },
+            {
+              "id": "fd8e31c0-40eb-46d4-af9f-ea48b180b52a",
+              "name": "fee_data_source",
+              "value": "mock",
+              "type": "string"
+            },
+            {
+              "id": "4db6be28-0ca4-42ce-8b7a-b7977285a8bf",
+              "name": "purchase_ready",
+              "value": false,
+              "type": "boolean"
             }
           ]
         },
@@ -111,7 +165,14 @@
         },
         "columns": {
           "mappingMode": "autoMapInputData",
-          "value": {},
+          "value": {
+            "allow_estimated_costs": false,
+            "require_verified_costs": false,
+            "purchase_ready": false,
+            "costs_verified": false,
+            "profitability_verified": false,
+            "ranking_eligible": false
+          },
           "matchingColumns": [],
           "schema": [
             {
@@ -403,6 +464,166 @@
               "type": "string",
               "readOnly": false,
               "removed": false
+            },
+            {
+              "id": "currency",
+              "displayName": "currency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "target_order_quantity",
+              "displayName": "target_order_quantity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profitability_mode",
+              "displayName": "profitability_mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "allow_estimated_costs",
+              "displayName": "allow_estimated_costs",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "require_verified_costs",
+              "displayName": "require_verified_costs",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "product_data_source",
+              "displayName": "product_data_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "fee_data_source",
+              "displayName": "fee_data_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "purchase_ready",
+              "displayName": "purchase_ready",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_product_id",
+              "displayName": "supplier_product_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_research_key",
+              "displayName": "supplier_research_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sourcing_cost_source",
+              "displayName": "sourcing_cost_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "minimum_inventory_capital",
+              "displayName": "minimum_inventory_capital",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "eligible_supplier_count",
+              "displayName": "eligible_supplier_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "costs_verified",
+              "displayName": "costs_verified",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profitability_verified",
+              "displayName": "profitability_verified",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "ranking_eligible",
+              "displayName": "ranking_eligible",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
             }
           ],
           "attemptToConvertTypes": false,
@@ -413,21 +634,36 @@
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1.1,
       "position": [
-        928,
+        1152,
         0
       ],
       "id": "09dc2e8c-6dd8-4d89-b60c-db216ee0b562",
-      "name": "Upsert Product Profitability"
+      "name": "Upsert Product Profitability",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\nconst product = $(\"Mock Product Data\").first().json;\nconst supplier = $json;\n\nconst insufficientData = reason => ({\n  json: {\n    ...product,\n    supplier_id: null,\n    supplier_product_id: null,\n    supplier_name: null,\n    supplier_research_key: null,\n    sourcing_cost: null,\n    sourcing_cost_source: null,\n    moq: null,\n    supplier_currency: null,\n    supplier_score: null,\n    supplier_rank: null,\n    supplier_data_source: null,\n    required_inventory_capital: null,\n    minimum_inventory_capital: null,\n    eligible_supplier_count:\n      supplier.eligible_supplier_count ?? 0,\n    costs_verified: false,\n    profitability_status: \"insufficient_data\",\n    failure_reason: reason,\n    purchase_ready: false\n  }\n});\n\n// Validate supplier selection\nif (\n  supplier.supplier_selection_status !== \"selected\" ||\n  !supplier.supplier_id\n) {\n  return insufficientData(\n    supplier.supplier_selection_failure_reason ??\n    \"no_selected_supplier\"\n  );\n}\n\n// Validate ASIN\nif (product.asin !== supplier.asin) {\n  return insufficientData(\"supplier_asin_mismatch\");\n}\n\n// Validate currency\nif (product.currency !== supplier.normalized_currency) {\n  return insufficientData(\"currency_mismatch\");\n}\n\n// Validate profitability mode\nif (product.profitability_mode !== supplier.profitability_mode) {\n  return insufficientData(\"profitability_mode_mismatch\");\n}\n\n// Validate sourcing cost\nconst sourcingCost = supplier.sourcing_cost;\n\nif (\n  typeof sourcingCost !== \"number\" ||\n  !Number.isFinite(sourcingCost) ||\n  sourcingCost <= 0\n) {\n  return insufficientData(\"invalid_supplier_cost\");\n}\n\n// Validate order quantity\nconst moq = supplier.normalized_moq;\nconst quantity = supplier.normalized_target_order_quantity;\n\nif (!Number.isInteger(moq) || moq <= 0) {\n  return insufficientData(\"invalid_supplier_moq\");\n}\n\nif (\n  !Number.isInteger(quantity) ||\n  quantity !== product.target_order_quantity ||\n  quantity < moq\n) {\n  return insufficientData(\"invalid_target_order_quantity\");\n}\n\nconst round = n => Number(n.toFixed(2));\n\n// Combine product and supplier data\nreturn {\n  json: {\n    ...product,\n\n    supplier_id: supplier.supplier_id,\n    supplier_product_id: supplier.supplier_product_id,\n    supplier_name: supplier.supplier_name,\n    supplier_research_key: supplier.research_key,\n\n    sourcing_cost: sourcingCost,\n    sourcing_cost_source: supplier.sourcing_cost_source,\n\n    moq: moq,\n    supplier_currency: supplier.normalized_currency,\n    supplier_score: supplier.live_supplier_score,\n    supplier_rank: supplier.live_supplier_rank,\n    supplier_data_source: supplier.data_provider,\n\n    required_inventory_capital:\n      round(sourcingCost * quantity),\n\n    minimum_inventory_capital:\n      round(sourcingCost * moq),\n\n    eligible_supplier_count:\n      supplier.eligible_supplier_count,\n\n    costs_verified: supplier.costs_verified === true,\n\n    failure_reason: null,\n    purchase_ready: false\n  }\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        0
+      ],
+      "id": "f814ddeb-ef2b-42ae-a89a-48fdbaabcdf5",
+      "name": "Combine Product and Supplier Data"
     },
     {
       "parameters": {
         "operation": "get",
         "dataTableId": {
           "__rl": true,
-          "value": "zzx5QN6ybZhA0Zig",
+          "value": "NnnxObnB7cVw5T1N",
           "mode": "list",
-          "cachedResultName": "amazon_supplier_research",
-          "cachedResultUrl": "/projects/PKYlr4zAL4UxJa1W/datatables/zzx5QN6ybZhA0Zig"
+          "cachedResultName": "live_supplier_research",
+          "cachedResultUrl": "/projects/PKYlr4zAL4UxJa1W/datatables/NnnxObnB7cVw5T1N"
         },
         "matchType": "allConditions",
         "filters": {
@@ -437,16 +673,12 @@
               "keyValue": "={{ $json.asin }}"
             },
             {
-              "keyName": "supplier_rank",
-              "keyValue": "1"
-            },
-            {
-              "keyName": "supplier_status",
-              "keyValue": "recommended"
+              "keyName": "target_order_quantity",
+              "keyValue": "={{ $json.target_order_quantity }}"
             }
           ]
         },
-        "limit": 1
+        "returnAll": true
       },
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1.1,
@@ -455,22 +687,21 @@
         0
       ],
       "id": "b703ab1a-56b1-474f-8b96-41adf8541b91",
-      "name": "Get Best Seller",
+      "name": "Get Live Supplier Candidates",
       "alwaysOutputData": true
     },
     {
       "parameters": {
-        "mode": "runOnceForEachItem",
-        "jsCode": "const product = $('Mock Product Data').item.json;\nconst supplier = $json;\n\n// Handle invalid or missing supplier data\nconst insufficientData = reason => ({\n  json: {\n    ...product,\n    supplier_id: null,\n    supplier_name: null,\n    sourcing_cost: null,\n    moq: null,\n    supplier_currency: null,\n    supplier_score: null,\n    supplier_rank: null,\n    supplier_data_source: null,\n    required_inventory_capital: null,\n    profitability_status: 'insufficient_data',\n    failure_reason: reason\n  }\n});\n\n// Check whether a supplier was found\nif (!supplier.supplier_id) {\n  return insufficientData(\n    'no_recommended_supplier'\n  );\n}\n\n// Validate ASIN matching\nif (!product.asin || product.asin !== supplier.asin) {\n  return insufficientData(\n    'supplier_asin_mismatch'\n  );\n}\n\n// Validate landed cost\nif (\n  supplier.landed_cost == null ||\n  typeof supplier.landed_cost === 'boolean' ||\n  String(supplier.landed_cost).trim() === '' ||\n  !Number.isFinite(Number(supplier.landed_cost)) ||\n  Number(supplier.landed_cost) <= 0\n) {\n  return insufficientData(\n    'invalid_supplier_cost'\n  );\n}\n\n// Validate minimum order quantity\nconst moq = Number(supplier.moq);\n\nif (!Number.isInteger(moq) || moq <= 0) {\n  return insufficientData(\n    'invalid_supplier_moq'\n  );\n}\n\n// Combine valid product and supplier data\nreturn {\n  json: {\n    ...product,\n    supplier_id: supplier.supplier_id,\n    supplier_name: supplier.supplier_name,\n    sourcing_cost: Number(supplier.landed_cost),\n    moq: moq,\n    supplier_currency: supplier.currency,\n    supplier_score: supplier.supplier_score,\n    supplier_rank: supplier.supplier_rank,\n    supplier_data_source: supplier.data_source,\n    required_inventory_capital:\n      Number(supplier.landed_cost) * moq,\n    failure_reason: null\n  }\n};"
+        "jsCode": "\nconst config = $(\"Mock Product Data\").first().json;\nconst mode = config.profitability_mode;\n\nif (![\"simulation\", \"verified\"].includes(mode)) {\n  throw new Error(\"Invalid profitability mode\");\n}\n\nconst validCost = value =>\n  typeof value === \"number\" &&\n  Number.isFinite(value) &&\n  value > 0;\n\nconst validQuantity = value =>\n  Number.isInteger(value) && value > 0;\n\n// Validate supplier candidates\nconst candidates = $input.all()\n  .map(item => item.json)\n  .filter(p =>\n    p.supplier_id &&\n    p.supplier_product_id &&\n    p.asin === config.asin &&\n    p.target_order_quantity === config.target_order_quantity &&\n    p.normalized_currency === config.currency &&\n    p.unit_normalization_ready === true &&\n    validQuantity(p.normalized_moq) &&\n    validQuantity(p.normalized_target_order_quantity) &&\n    p.normalized_target_order_quantity >= p.normalized_moq\n  );\n\n// Filter financially eligible suppliers\nconst eligible = candidates.filter(p => {\n\n  if (mode === \"verified\") {\n    return (\n      p.profitability_ready === true &&\n      p.costs_verified === true &&\n      p.landed_cost_verified === true &&\n      p.profitability_readiness_status === \"verified_ready\" &&\n      validCost(p.landed_cost)\n    );\n  }\n\n  return (\n    config.allow_estimated_costs === true &&\n    p.simulation_ready === true &&\n    p.cost_source === \"simulation\" &&\n    p.landed_cost_ready === true &&\n    p.profitability_readiness_status === \"simulation_ready\" &&\n    validCost(p.estimated_landed_cost)\n  );\n});\n\n// Handle missing eligible suppliers\nif (eligible.length === 0) {\n  return [{\n    json: {\n      asin: config.asin,\n      supplier_id: null,\n      supplier_name: null,\n      sourcing_cost: null,\n      profitability_mode: mode,\n      supplier_selection_status: \"insufficient_data\",\n      supplier_selection_failure_reason:\n        \"no_financially_ready_supplier\",\n      eligible_supplier_count: 0,\n      purchase_ready: false\n    }\n  }];\n}\n\n// Rank eligible suppliers\neligible.sort((a, b) => {\n  const rankA = a.live_supplier_rank ?? Number.MAX_SAFE_INTEGER;\n  const rankB = b.live_supplier_rank ?? Number.MAX_SAFE_INTEGER;\n\n  const costA = mode === \"verified\"\n    ? a.landed_cost\n    : a.estimated_landed_cost;\n\n  const costB = mode === \"verified\"\n    ? b.landed_cost\n    : b.estimated_landed_cost;\n\n  return rankA - rankB ||\n    costA - costB ||\n    String(a.research_key).localeCompare(String(b.research_key));\n});\n\n// Select best supplier\nconst best = eligible[0];\n\nconst sourcingCost = mode === \"verified\"\n  ? best.landed_cost\n  : best.estimated_landed_cost;\n\nreturn [{\n  json: {\n    ...best,\n    sourcing_cost: sourcingCost,\n    sourcing_cost_source: mode === \"verified\"\n      ? \"verified\"\n      : \"simulation\",\n    profitability_mode: mode,\n    eligible_supplier_count: eligible.length,\n    supplier_selection_status: \"selected\",\n    supplier_selection_failure_reason: null,\n    selected_at: new Date().toISOString(),\n    purchase_ready: false\n  }\n}];\n"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        576,
+        592,
         0
       ],
-      "id": "f814ddeb-ef2b-42ae-a89a-48fdbaabcdf5",
-      "name": "Combine Product and Supplier Data"
+      "id": "2c367e44-f44f-4476-bdca-b017894b5c42",
+      "name": "Select Best Financial Supplier"
     }
   ],
   "pinData": {},
@@ -490,7 +721,7 @@
       "main": [
         [
           {
-            "node": "Get Best Seller",
+            "node": "Get Live Supplier Candidates",
             "type": "main",
             "index": 0
           }
@@ -508,22 +739,33 @@
         ]
       ]
     },
-    "Get Best Seller": {
+    "Combine Product and Supplier Data": {
       "main": [
         [
           {
-            "node": "Combine Product and Supplier Data",
+            "node": "Calculate Profitability",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Combine Product and Supplier Data": {
+    "Get Live Supplier Candidates": {
       "main": [
         [
           {
-            "node": "Calculate Profitability",
+            "node": "Select Best Financial Supplier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Best Financial Supplier": {
+      "main": [
+        [
+          {
+            "node": "Combine Product and Supplier Data",
             "type": "main",
             "index": 0
           }
@@ -536,7 +778,7 @@
     "executionOrder": "v1",
     "binaryMode": "separate"
   },
-  "versionId": "4c3e074e-2f45-406f-b573-516983b5dc41",
+  "versionId": "bfdc6769-0720-43be-bdd7-cbc5f2d49ce3",
   "meta": {
     "instanceId": "84ba545ea852cef777dd475ac3a74869944805f76b570a8b47d1c485b8211a5a"
   },
