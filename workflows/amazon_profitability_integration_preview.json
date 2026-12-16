@@ -1,0 +1,150 @@
+{
+  "name": "Amazon - Profitability Integration Preview",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "name": "Receive Profitability Preview",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "760e5a5f-4fde-4798-8866-d8f91f72eeb4"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Single-product, read-only integration. The caller must pass the entire preview item.\nconst incoming = $input.all();\nif (incoming.length !== 1) throw new Error(\"Expected exactly one profitability input preview item\");\nconst p = incoming[0].json;\nconst q = p.profitability_input;\nconst money = v => typeof v === \"number\" && Number.isFinite(v) && v >= 0 &&\n  Number.isSafeInteger(Math.round(v * 100)) && Math.abs(v * 100 - Math.round(v * 100)) < 1e-6;\nconst text = v => typeof v === \"string\" && v.trim().length > 0;\nconst fresh = v => {\n  const t = text(v) ? Date.parse(v) : NaN;\n  return Number.isFinite(t) && t <= Date.now() && Date.now() - t <= 7 * 86400000;\n};\nconst base = {\n  asin: p.asin ?? null, product_title: p.product_title ?? null,\n  marketplace: p.marketplace ?? null, currency: p.currency ?? null,\n  product_observed_at: p.product_observed_at ?? null,\n  market_data_provider: p.market_data_provider ?? null,\n  product_data_source: p.product_data_source ?? null,\n  fee_data_source: p.fee_data_source ?? null,\n  fee_observed_at: p.fee_observed_at ?? null,\n  fee_evidence_reference: p.fee_evidence_reference ?? null,\n  fees_are_estimates: true, profitability_mode: \"simulation\",\n  allow_estimated_costs: true, require_verified_costs: true,\n  integration_mode: \"dry_run\", database_updated: false,\n  profitability_verified: false, ranking_eligible: false, purchase_ready: false\n};\nconst fail = reason => [{json: {...base, input_ready: false, failure_reason: reason,\n  lookup_asin: \"__BLOCKED__\", lookup_quantity: 0}}];\nif (p.profitability_input_ready !== true || !q || typeof q !== \"object\" || Array.isArray(q))\n  return fail(text(p.failure_reason) ? p.failure_reason : \"profitability_input_not_ready\");\nif (p.product_price_ready !== true || p.fee_estimate_ready !== true ||\n    p.profitability_input_status !== \"simulation_input_ready\" ||\n    p.integration_mode !== \"dry_run\" || p.database_updated !== false ||\n    p.fees_are_estimates !== true || p.profitability_verified !== false ||\n    p.ranking_eligible !== false || p.purchase_ready !== false ||\n    q.profitability_mode !== \"simulation\" || q.allow_estimated_costs !== true ||\n    q.require_verified_costs !== true || q.purchase_ready !== false)\n  return fail(\"simulation_preview_required\");\nif (!/^[A-Z0-9]{10}$/.test(q.asin ?? \"\") || /^TEST|^MOCK/i.test(q.asin) ||\n    p.marketplace !== \"US\" || q.currency !== \"USD\")\n  return fail(\"invalid_product_market_or_currency\");\nconst fields = [\"asin\",\"selling_price\",\"referral_fee\",\"fba_fee\",\"shipping_cost\",\"other_costs\",\n  \"currency\",\"target_order_quantity\",\"product_data_source\",\"fee_data_source\"];\nif (fields.some(k => p[k] !== q[k])) return fail(\"preview_input_mismatch\");\nif (q.product_data_source !== \"market_observation\" || !text(p.market_data_provider) ||\n    /mock|fixture|test/i.test(p.market_data_provider) || !fresh(p.product_observed_at))\n  return fail(\"invalid_or_stale_market_observation\");\nif (![\"simulation_assumptions\",\"amazon_revenue_calculator_estimate\"].includes(q.fee_data_source))\n  return fail(\"unsupported_fee_source\");\nif (q.fee_data_source === \"amazon_revenue_calculator_estimate\" &&\n    (!fresh(p.fee_observed_at) || !text(p.fee_evidence_reference) ||\n    /^(mock|test|fixture|example)/i.test(p.fee_evidence_reference.trim())))\n  return fail(\"invalid_or_stale_fee_evidence\");\nif (![\"selling_price\",\"referral_fee\",\"fba_fee\",\"shipping_cost\",\"other_costs\"].every(k => money(q[k])) ||\n    q.selling_price <= 0 || q.fba_fee <= 0 ||\n    !money(p.additional_amazon_fees) || !money(p.other_operating_cost_per_unit) ||\n    Math.round(q.other_costs*100) !== Math.round(p.additional_amazon_fees*100) + Math.round(p.other_operating_cost_per_unit*100))\n  return fail(\"invalid_financial_inputs\");\nif (!Number.isSafeInteger(q.target_order_quantity) || q.target_order_quantity <= 0)\n  return fail(\"invalid_order_quantity\");\nreturn [{json: {...base, ...q, input_ready: true, failure_reason: null,\n  additional_amazon_fees: p.additional_amazon_fees,\n  other_operating_cost_per_unit: p.other_operating_cost_per_unit,\n  lookup_asin: q.asin, lookup_quantity: q.target_order_quantity}}];"
+      },
+      "name": "Validate Integration Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        288,
+        0
+      ],
+      "id": "b76d8b00-fb8a-4f1d-bbe6-cdcf0df30421"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "NnnxObnB7cVw5T1N",
+          "mode": "list",
+          "cachedResultName": "live_supplier_research"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "asin",
+              "keyValue": "={{ $json.lookup_asin }}"
+            },
+            {
+              "keyName": "target_order_quantity",
+              "keyValue": "={{ $json.lookup_quantity }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "name": "Get Live Supplier Candidates",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        560,
+        0
+      ],
+      "id": "24b06c1b-5fa6-4e34-bce1-1e74b00520db",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const {lookup_asin, lookup_quantity, input_ready, ...p} = $(\"Validate Integration Input\").first().json;\nconst base = {...p, supplier_id: null, supplier_product_id: null, supplier_name: null,\n  supplier_research_key: null, supplier_data_source: null,\n  moq: null, supplier_currency: null, supplier_score: null, supplier_rank: null,\n  sourcing_cost: null, sourcing_cost_source: null, costs_verified: false,\n  eligible_supplier_count: 0, supplier_selection_status: \"insufficient_data\"};\nconst fail = reason => [{json: {...base, failure_reason: reason}}];\nif (!input_ready) return fail(p.failure_reason ?? \"profitability_input_not_ready\");\nconst posInt = v => Number.isSafeInteger(v) && v > 0;\nconst validCost = v => typeof v === \"number\" && Number.isFinite(v) && v > 0 &&\n  Number.isSafeInteger(Math.round(v * 100)) && Math.abs(v * 100 - Math.round(v * 100)) < 1e-6;\nconst text = v => typeof v === \"string\" && v.trim().length > 0;\nconst eligible = $input.all().map(i => i.json).filter(s =>\n  s.asin === p.asin && s.target_order_quantity === p.target_order_quantity &&\n  s.normalized_target_order_quantity === p.target_order_quantity &&\n  s.normalized_currency === p.currency && s.landed_cost_currency === p.currency &&\n  s.unit_normalization_ready === true && posInt(s.normalized_moq) &&\n  s.normalized_moq <= p.target_order_quantity &&\n  text(s.research_key) && text(s.supplier_id) && text(s.supplier_product_id) &&\n  s.research_key === [s.asin,s.supplier_id,s.supplier_product_id,s.target_order_quantity].join(\"_\") &&\n  text(s.data_provider) && !/mock|test|fixture/i.test(s.data_provider) &&\n  s.test_fixture !== true && s.data_source !== \"mock\" &&\n  posInt(s.live_supplier_rank) && s.simulation_ready === true &&\n  s.cost_source === \"simulation\" && s.landed_cost_ready === true &&\n  s.profitability_readiness_status === \"simulation_ready\" &&\n  validCost(s.estimated_landed_cost)\n);\nif (!eligible.length) return fail(\"no_financially_ready_supplier\");\nif (new Set(eligible.map(s=>s.research_key)).size !== eligible.length)\n  return fail(\"duplicate_eligible_supplier_records\");\neligible.sort((a,b) => a.live_supplier_rank - b.live_supplier_rank ||\n  a.estimated_landed_cost - b.estimated_landed_cost ||\n  a.research_key.localeCompare(b.research_key));\nconst best = eligible[0];\nreturn [{json: {...base, supplier_id: best.supplier_id,\n  supplier_product_id: best.supplier_product_id, supplier_name: best.supplier_name ?? null,\n  supplier_research_key: best.research_key, supplier_data_source: best.data_provider,\n  moq: best.normalized_moq, supplier_currency: best.normalized_currency,\n  supplier_score: best.live_supplier_score ?? null, supplier_rank: best.live_supplier_rank,\n  sourcing_cost: best.estimated_landed_cost, sourcing_cost_source: \"simulation\",\n  eligible_supplier_count: eligible.length, supplier_selection_status: \"selected\",\n  failure_reason: null\n}}];"
+      },
+      "name": "Select Supplier and Combine Inputs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        848,
+        0
+      ],
+      "id": "c3791690-d1e4-49ee-a000-843c3ee451c6"
+    },
+    {
+      "parameters": {
+        "jsCode": "const p = $input.first().json;\nconst round = n => Number(n.toFixed(2));\nconst base = {...p, integration_mode: \"dry_run\", database_updated: false,\n  profitability_verified: false, ranking_eligible: false, purchase_ready: false,\n  calculated_at: new Date().toISOString()};\nconst fail = reason => [{json: {...base, total_cost: null, net_profit: null,\n  profit_margin: null, roi: null, inventory_roi: null,\n  required_inventory_capital: null, minimum_inventory_capital: null,\n  estimated_batch_revenue: null, estimated_batch_cost: null, estimated_batch_profit: null,\n  referral_fee_rate: null, break_even_price: null,\n  profitability_status: \"insufficient_data\", cost_source: null,\n  failure_reason: reason}}];\nif (p.failure_reason || p.supplier_selection_status !== \"selected\")\n  return fail(p.failure_reason ?? \"supplier_not_selected\");\nconst fields = [\"selling_price\",\"sourcing_cost\",\"referral_fee\",\"fba_fee\",\"shipping_cost\",\"other_costs\"];\nif (!fields.every(k => typeof p[k] === \"number\" && Number.isFinite(p[k]) && p[k] >= 0) ||\n    p.sourcing_cost <= 0 || p.selling_price <= 0 ||\n    p.currency !== p.supplier_currency || !Number.isSafeInteger(p.moq) || p.moq <= 0 ||\n    !Number.isSafeInteger(p.target_order_quantity) || p.target_order_quantity < p.moq)\n  return fail(\"invalid_combined_financial_inputs\");\nconst cents = v => Math.round(v*100);\nconst price = cents(p.selling_price), source = cents(p.sourcing_cost), fee = cents(p.referral_fee);\nconst total = fields.filter(k => k !== \"selling_price\").reduce((n,k) => n + cents(p[k]), 0);\nconst net = price - total;\nconst quantity = p.target_order_quantity;\nif (![price,total,net,price*quantity,total*quantity,net*quantity,source*quantity].every(Number.isSafeInteger))\n  return fail(\"financial_amount_out_of_range\");\nconst margin = net/price*100, roi = net/total*100;\nconst status = net <= 0 ? \"unprofitable\" :\n  margin >= 25 && roi >= 30 ? \"high_potential\" :\n  margin >= 15 ? \"moderate_potential\" : \"low_potential\";\n// Assumes the referral fee scales proportionally with price, other unit costs stay fixed.\nconst breakEven = fee < price ? Math.ceil((total-fee)/(1-fee/price))/100 : null;\nreturn [{json: {...base,\n  total_cost: total/100, net_profit: net/100,\n  profit_margin: round(margin), roi: round(roi), inventory_roi: round(net/source*100),\n  required_inventory_capital: source*quantity/100,\n  minimum_inventory_capital: source*p.moq/100,\n  estimated_batch_revenue: price*quantity/100, estimated_batch_cost: total*quantity/100,\n  estimated_batch_profit: net*quantity/100, referral_fee_rate: round(fee/price*100),\n  break_even_price: breakEven, profitability_status: status,\n  cost_source: \"simulation\", failure_reason: null\n}}];"
+      },
+      "name": "Calculate Profitability Preview",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "62a66445-7816-40d3-bdb2-80548c7a5539"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Receive Profitability Preview": {
+      "main": [
+        [
+          {
+            "node": "Validate Integration Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Integration Input": {
+      "main": [
+        [
+          {
+            "node": "Get Live Supplier Candidates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Live Supplier Candidates": {
+      "main": [
+        [
+          {
+            "node": "Select Supplier and Combine Inputs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Supplier and Combine Inputs": {
+      "main": [
+        [
+          {
+            "node": "Calculate Profitability Preview",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "b30c5ade-85d2-4cab-8604-de398cc75ad7",
+  "meta": {
+    "instanceId": "84ba545ea852cef777dd475ac3a74869944805f76b570a8b47d1c485b8211a5a"
+  },
+  "nodeGroups": [],
+  "id": "x1ycv8MuNdlwHtMo",
+  "tags": []
+}

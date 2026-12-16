@@ -1,0 +1,233 @@
+{
+  "name": "Amazon - Product and Fee Verification",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -16,
+        -144
+      ],
+      "id": "c3ddabdd-dff6-4c69-8892-58e06711abe8"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Day 16 - Product and Fee Configuration\n// Read-only pilot with controlled simulation\n\nreturn [{\n  json: {\n\n    // Product configuration\n    asin: \"B07TVDFVV9\",\n    currency: \"USD\",\n    marketplace: \"US\",\n    target_order_quantity: 100,\n\n    // Data freshness requirements\n    max_product_age_days: 7,\n    max_fee_age_days: 7,\n\n    // Genuine Amazon fee evidence\n    // Remains null until actual fee estimates are obtained\n    fee_evidence: null,\n\n    // Allow controlled fee simulation\n    allow_simulated_fees: false,\n\n    // Illustrative financial assumptions\n    simulation_fee_assumptions: {\n      asin: \"B07TVDFVV9\",\n      marketplace: \"US\",\n      currency: \"USD\",\n      fulfillment: \"FBA\",\n      selling_price: 39.97,\n\n      referral_fee: 6.00,\n      fba_fee: 8.00,\n      additional_amazon_fees: 0.50\n    },\n\n    // Shipping after the supplier landed-cost destination\n    inbound_shipping_cost_per_unit: 1.50,\n\n    // Other operating expenses per unit\n    other_operating_cost_per_unit: 2.00\n\n  }\n}];"
+      },
+      "name": "Product Fee Configuration",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        -144
+      ],
+      "id": "13339786-d843-4179-ba9e-2710376f8db2"
+    },
+    {
+      "parameters": {
+        "jsCode": "const c = $input.first().json;\nconst asin = typeof c.asin === \"string\" ? c.asin.trim().toUpperCase() : \"\";\nif (!/^[A-Z0-9]{10}$/.test(asin) || /^TEST/.test(asin)) {\n  throw new Error(\"Use a real 10-character Amazon ASIN, not a test identifier.\");\n}\nif (c.currency !== \"USD\" || c.marketplace !== \"US\") {\n  throw new Error(\"This pilot supports Amazon US and USD only.\");\n}\nif (!Number.isSafeInteger(c.target_order_quantity) || c.target_order_quantity < 1) {\n  throw new Error(\"Target order quantity must be a positive integer.\");\n}\nfor (const k of [\"max_product_age_days\", \"max_fee_age_days\"]) {\n  if (!Number.isInteger(c[k]) || c[k] < 1 || c[k] > 30) {\n    throw new Error(k + \" must be between 1 and 30 days.\");\n  }\n}\nreturn [{json: {...c, asin}}];"
+      },
+      "name": "Validate Configuration",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        464,
+        -144
+      ],
+      "id": "006b093e-1d1c-485a-986d-30dee9d258d2"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "fvdMjVusTWpxWel1",
+          "mode": "list",
+          "cachedResultName": "amazon_market_research"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "asin",
+              "keyValue": "={{ $json.asin }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "name": "Get Amazon Market Record",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        704,
+        -144
+      ],
+      "id": "b483b8ae-7b50-4826-83df-8589796bb8a8",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const c = $(\"Validate Configuration\").first().json;\n\nconst rows = $input.all()\n  .map(item => item.json)\n  .filter(r => r.asin === c.asin);\n\nconst now = Date.now();\n\n// Validation helpers\nconst validMoney = v =>\n  typeof v === \"number\" &&\n  Number.isFinite(v) &&\n  v > 0;\n\nconst validText = v =>\n  typeof v === \"string\" &&\n  v.trim().length > 0;\n\nconst time = v =>\n  validText(v) ? Date.parse(v) : NaN;\n\n// Validate organic and sponsored Amazon US URLs\nconst usUrl = url => {\n  if (typeof url !== \"string\") return false;\n\n  // Require Amazon US domain\n  const outer = url.match(\n    /^https:\\/\\/(?:www\\.)?amazon\\.com(\\/[^#]*)(?:#.*)?$/i\n  );\n\n  if (!outer) return false;\n\n  let pathAndQuery = outer[1];\n\n  // Handle sponsored advertisement URLs\n  if (pathAndQuery.startsWith(\"/sspa/click?\")) {\n    const query = pathAndQuery\n      .split(\"?\")\n      .slice(1)\n      .join(\"?\");\n\n    const matches = query\n      .split(\"&\")\n      .filter(v => v.startsWith(\"url=\"));\n\n    if (matches.length !== 1) return false;\n\n    try {\n      pathAndQuery = decodeURIComponent(\n        matches[0].slice(4)\n      );\n    } catch {\n      return false;\n    }\n  }\n\n  // Reject external destinations\n  if (\n    !pathAndQuery.startsWith(\"/\") ||\n    pathAndQuery.startsWith(\"//\") ||\n    pathAndQuery.includes(\"\\\\\")\n  ) {\n    return false;\n  }\n\n  // Extract and validate ASIN\n  const path = pathAndQuery.split(/[?#]/)[0];\n\n  const match = path.match(\n    /^\\/(?:[^/?#]+\\/)?(?:dp|gp\\/product)\\/([A-Z0-9]{10})(?:\\/|$)/i\n  );\n\n  return Boolean(\n    match &&\n    match[1].toUpperCase() === c.asin\n  );\n};\n\n// Initialize result\nconst result = {\n  asin: c.asin,\n  marketplace: c.marketplace,\n  currency: c.currency,\n\n  target_order_quantity:\n    c.target_order_quantity,\n\n  product_title: null,\n  selling_price: null,\n  product_url: null,\n\n  product_observed_at: null,\n  market_data_provider: null,\n  product_data_source: null,\n\n  product_price_ready: false,\n  product_price_status: \"insufficient_data\",\n  product_failure_reason: null\n};\n\n// Handle validation failures\nconst fail = reason => [{\n  json: {\n    ...result,\n    product_failure_reason: reason\n  }\n}];\n\n// 1. Validate record availability\nif (rows.length === 0) {\n  return fail(\"market_record_not_found\");\n}\n\nif (rows.length !== 1) {\n  return fail(\"duplicate_market_records\");\n}\n\nconst r = rows[0];\n\nconst observed = time(r.retrieved_at);\n\n// 2. Validate product price and title\nif (\n  !validMoney(r.selling_price) ||\n  !validText(r.product_name)\n) {\n  return fail(\"invalid_product_price_or_title\");\n}\n\n// 3. Validate currency\nif (r.currency !== c.currency) {\n  return fail(\"currency_mismatch\");\n}\n\n// 4. Validate marketplace and product URL\nif (!usUrl(r.product_url)) {\n  return fail(\"marketplace_or_product_url_mismatch\");\n}\n\n// 5. Validate data provider\nif (r.data_source !== \"Rainforest API\") {\n  return fail(\"unapproved_market_data_source\");\n}\n\n// 6. Validate observation timestamp\nif (\n  !Number.isFinite(observed) ||\n  observed > now\n) {\n  return fail(\"invalid_product_observation_time\");\n}\n\n// 7. Validate price freshness\nconst ageDays =\n  (now - observed) / 86400000;\n\nif (ageDays > c.max_product_age_days) {\n  return fail(\"stale_market_price\");\n}\n\n// 8. Return validated market observation\nreturn [{\n  json: {\n    ...result,\n\n    product_title: r.product_name,\n    selling_price: r.selling_price,\n    product_url: r.product_url,\n\n    product_observed_at:\n      new Date(observed).toISOString(),\n\n    market_data_provider: r.data_source,\n    product_data_source: \"market_observation\",\n\n    product_price_ready: true,\n    product_price_status: \"observed_market_price\",\n    product_failure_reason: null\n  }\n}];"
+      },
+      "name": "Validate Market Price",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        944,
+        -144
+      ],
+      "id": "56340b36-73ac-4248-8406-f061fc39e350"
+    },
+    {
+      "parameters": {
+        "jsCode": "const c = $(\"Validate Configuration\").first().json;\nconst p = $input.first().json;\n\n// Validation helpers\nconst validMoney = v =>\n  typeof v === \"number\" &&\n  Number.isFinite(v) &&\n  v >= 0;\n\nconst validText = v =>\n  typeof v === \"string\" &&\n  v.trim().length > 0;\n\nconst validObject = v =>\n  v !== null &&\n  typeof v === \"object\" &&\n  !Array.isArray(v);\n\n// Initialize output\nconst result = {\n  ...p,\n\n  referral_fee: null,\n  fba_fee: null,\n  additional_amazon_fees: null,\n\n  fee_data_source: null,\n  fee_observed_at: null,\n  fee_evidence_reference: null,\n\n  fee_estimate_ready: false,\n  fee_estimate_status: \"insufficient_data\",\n  fee_failure_reason: null,\n\n  fees_are_estimates: true,\n\n  fee_validation_version: \"1.1\"\n};\n\n// Handle validation failure\nconst fail = reason => [{\n  json: {\n    ...result,\n    fee_failure_reason: reason\n  }\n}];\n\n// 1. Validate upstream market data\nif (p.product_price_ready !== true) {\n  return fail(\"product_price_not_ready\");\n}\n\n// 2. Determine fee source\nlet q = c.fee_evidence;\nlet simulation = false;\n\n// Use simulation only when real evidence is absent\nif (q == null) {\n\n  if (c.allow_simulated_fees !== true) {\n    return fail(\"amazon_fee_evidence_required\");\n  }\n\n  q = c.simulation_fee_assumptions;\n  simulation = true;\n\n  if (!validObject(q)) {\n    return fail(\"simulation_assumptions_required\");\n  }\n\n} else if (!validObject(q)) {\n  return fail(\"invalid_fee_evidence\");\n}\n\n// 3. Validate product identity\nif (\n  q.asin !== c.asin ||\n  q.asin !== p.asin\n) {\n  return fail(\"fee_asin_mismatch\");\n}\n\n// 4. Validate marketplace, currency and fulfillment\nif (\n  q.marketplace !== c.marketplace ||\n  q.currency !== c.currency ||\n  q.fulfillment !== \"FBA\"\n) {\n  return fail(\n    \"fee_market_currency_or_fulfillment_mismatch\"\n  );\n}\n\n// 5. Validate selling price consistency\nif (\n  !validMoney(q.selling_price) ||\n  q.selling_price <= 0 ||\n  !validMoney(p.selling_price) ||\n  p.selling_price <= 0 ||\n  Math.abs(\n    q.selling_price - p.selling_price\n  ) > 0.000001\n) {\n  return fail(\"fee_estimate_price_mismatch\");\n}\n\n// 6. Validate financial values\nconst fees = [\n  q.referral_fee,\n  q.fba_fee,\n  q.additional_amazon_fees\n];\n\nif (\n  !fees.every(validMoney) ||\n  q.fba_fee <= 0 ||\n  fees.some(v =>\n    Math.abs(v * 100 - Math.round(v * 100)) >\n      0.000001\n  )\n) {\n  return fail(\"invalid_or_incomplete_fee_amounts\");\n}\n\n// 7. Return simulation estimates\nif (simulation) {\n\n  return [{\n    json: {\n      ...result,\n\n      referral_fee: q.referral_fee,\n      fba_fee: q.fba_fee,\n\n      additional_amazon_fees:\n        q.additional_amazon_fees,\n\n      fee_data_source:\n        \"simulation_assumptions\",\n\n      fee_observed_at: null,\n      fee_evidence_reference: null,\n\n      fee_estimate_ready: true,\n\n      fee_estimate_status:\n        \"simulation_ready\",\n\n      fee_failure_reason: null,\n\n      fees_are_estimates: true,\n\n      purchase_ready: false\n    }\n  }];\n}\n\n// 8. Validate genuine Amazon evidence\nif (\n  q.source !== \"amazon_revenue_calculator\" ||\n  q.reviewed !== true ||\n  !validText(q.evidence_reference) ||\n  /^(mock|test|fixture|example)/i.test(\n    q.evidence_reference.trim()\n  )\n) {\n  return fail(\n    \"reviewed_amazon_fee_evidence_required\"\n  );\n}\n\n// 9. Validate evidence timestamp\nconst observed = validText(q.observed_at)\n  ? Date.parse(q.observed_at)\n  : NaN;\n\nconst now = Date.now();\n\nif (\n  !Number.isFinite(observed) ||\n  observed > now\n) {\n  return fail(\"invalid_fee_observation_time\");\n}\n\n// 10. Validate evidence freshness\nconst ageDays =\n  (now - observed) / 86400000;\n\nif (ageDays > c.max_fee_age_days) {\n  return fail(\"stale_fee_evidence\");\n}\n\n// 11. Return reviewed Amazon fee estimates\nreturn [{\n  json: {\n    ...result,\n\n    referral_fee: q.referral_fee,\n    fba_fee: q.fba_fee,\n\n    additional_amazon_fees:\n      q.additional_amazon_fees,\n\n    fee_data_source:\n      \"amazon_revenue_calculator_estimate\",\n\n    fee_observed_at:\n      new Date(observed).toISOString(),\n\n    fee_evidence_reference:\n      q.evidence_reference.trim(),\n\n    fee_estimate_ready: true,\n\n    fee_estimate_status:\n      \"evidence_accepted_estimate\",\n\n    fee_failure_reason: null,\n\n    fees_are_estimates: true,\n\n    purchase_ready: false\n  }\n}];"
+      },
+      "name": "Validate Amazon Fee Evidence",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1184,
+        -144
+      ],
+      "id": "6fb76a6a-19f6-46e9-bf33-815f986bad40"
+    },
+    {
+      "parameters": {
+        "jsCode": "const p = $input.first().json;\nconst c = $(\"Validate Configuration\").first().json;\nconst money = v => typeof v === \"number\" && Number.isFinite(v) && v >= 0;\nconst shipping = money(c.inbound_shipping_cost_per_unit) ? c.inbound_shipping_cost_per_unit : null;\nconst operating = money(c.other_operating_cost_per_unit) ? c.other_operating_cost_per_unit : null;\nconst other = operating !== null && p.fee_estimate_ready\n  ? Math.round((operating + p.additional_amazon_fees)*100)/100 : null;\nconst blockers = [\n  p.product_failure_reason, p.fee_failure_reason,\n  shipping === null ? \"inbound_shipping_cost_required\" : null,\n  operating === null ? \"other_operating_cost_required\" : null\n].filter(Boolean);\nconst ready = blockers.length === 0;\nreturn [{json: {\n  ...p,\n  shipping_cost: shipping,\n  other_costs: other,\n  other_operating_cost_per_unit: operating,\n  profitability_input_ready: ready,\n  profitability_input_status: ready ? \"simulation_input_ready\" : \"insufficient_data\",\n  failure_reason: blockers[0] ?? null,\n  blockers,\n  profitability_mode: \"simulation\",\n  allow_estimated_costs: true,\n  require_verified_costs: true,\n  profitability_verified: false,\n  ranking_eligible: false,\n  purchase_ready: false,\n  integration_mode: \"dry_run\",\n  database_updated: false,\n  verified_financial_inputs: false,\n  evaluated_at: new Date().toISOString(),\n  // Exact product-side fields for the future profitability integration.\n  // Null if incomplete: no invented costs, no accidental ranking.\n  profitability_input: ready ? {\n    asin: p.asin, selling_price: p.selling_price,\n    referral_fee: p.referral_fee, fba_fee: p.fba_fee,\n    shipping_cost: shipping, other_costs: other,\n    currency: p.currency, target_order_quantity: c.target_order_quantity,\n    profitability_mode: \"simulation\", allow_estimated_costs: true,\n    require_verified_costs: true, product_data_source: p.product_data_source,\n    fee_data_source: p.fee_data_source, purchase_ready: false\n  } : null\n}}];"
+      },
+      "name": "Prepare Profitability Input Preview",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1424,
+        -144
+      ],
+      "id": "769104e1-02c8-4af5-96ab-6c794e47f47d"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "x1ycv8MuNdlwHtMo",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/x1ycv8MuNdlwHtMo",
+          "cachedResultName": "Amazon - Profitability Integration Preview"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1632,
+        -144
+      ],
+      "id": "2929f176-893c-4017-a0d6-a0adbb462828",
+      "name": "Call Amazon - Profitability Integration Preview"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Product Fee Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Product Fee Configuration": {
+      "main": [
+        [
+          {
+            "node": "Validate Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Configuration": {
+      "main": [
+        [
+          {
+            "node": "Get Amazon Market Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Amazon Market Record": {
+      "main": [
+        [
+          {
+            "node": "Validate Market Price",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Market Price": {
+      "main": [
+        [
+          {
+            "node": "Validate Amazon Fee Evidence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Amazon Fee Evidence": {
+      "main": [
+        [
+          {
+            "node": "Prepare Profitability Input Preview",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Profitability Input Preview": {
+      "main": [
+        [
+          {
+            "node": "Call Amazon - Profitability Integration Preview",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "0796cf7c-409d-4c28-baa2-340e9c99d8dd",
+  "meta": {
+    "instanceId": "84ba545ea852cef777dd475ac3a74869944805f76b570a8b47d1c485b8211a5a"
+  },
+  "nodeGroups": [],
+  "id": "DWSKW7T9PLmK3nlM",
+  "tags": []
+}
