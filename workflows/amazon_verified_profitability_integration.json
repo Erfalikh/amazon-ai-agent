@@ -1,0 +1,1098 @@
+{
+  "name": "Amazon - Verified Profitability Integration",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "05a65866-18f9-45b3-89d5-a7a5f4d008dd"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Day 17: all evidence fields are intentionally null. Do not invent evidence.\n// US/USD FBA, single product, selected quotation, one sellable piece per quoted package.\nreturn [{json:{\n  asin:\"B07TVDFVV9\", marketplace:\"US\", currency:\"USD\", target_order_quantity:100,\n  max_product_age_days:7, max_fee_age_days:7, max_operating_cost_age_days:7,\n  quotation_id:null,\n  fee_evidence:null,\n  // Required: asin, marketplace, currency, fulfillment:\"FBA\", selling_price,\n  // referral_fee, fba_fee, additional_amazon_fees, source:\"amazon_revenue_calculator\"\n  // (or \"amazon_sp_api_product_fees\"), observed_at, evidence_reference, reviewed:true.\n  operating_cost_evidence:null,\n  // Required: asin, marketplace, currency, quotation_id, target_order_quantity,\n  // inbound_shipping_cost_per_unit, other_operating_cost_per_unit, observed_at,\n  // evidence_reference, reviewed:true, no_double_counting_confirmed:true.\n  commercial_review:null,\n  // Required: asin, quotation_id, quotation_evidence_reference, reviewed_by,\n  // reviewed_at, product_match_confirmed:true, resale_authorization_confirmed:true,\n  // quotation_reviewed:true, evidence_reference.\n  // Only turn on writes once genuine evidence is reviewed and all checks pass.\n  enable_production_write:false,\n  approved_profitability_key:null\n}}];"
+      },
+      "name": "Production Profitability Configuration",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "id": "52b99455-2456-4ca2-9f08-4cf706ef885e"
+    },
+    {
+      "parameters": {
+        "jsCode": "const c=$input.first().json;\nconst now=Date.now();\nconst obj=v=>v!==null && typeof v===\"object\" && !Array.isArray(v);\nconst txt=v=>typeof v===\"string\" && v.trim().length>0;\nconst ref=v=>txt(v) && !/^(mock|test|fixture|example|placeholder|simulat)/i.test(v.trim());\nconst money=v=>typeof v===\"number\" && Number.isFinite(v) && v>=0 &&\n  Number.isSafeInteger(Math.round(v*100)) && Math.abs(v*100-Math.round(v*100))<1e-6;\nconst fresh=(v,days)=>txt(v) && Number.isFinite(Date.parse(v)) &&\n  Date.parse(v)<=now && now-Date.parse(v)<days*86400000;\nconst asin=typeof c.asin===\"string\"?c.asin.trim().toUpperCase():\"\";\nconst base={asin:asin||null,marketplace:c.marketplace??null,currency:c.currency??null,\n  target_order_quantity:c.target_order_quantity??null,profitability_verified:false,\n  ranking_eligible:false,purchase_ready:false,database_updated:false,\n  persistence_status:\"blocked\",profitability_status:\"insufficient_data\",net_profit:null,\n  total_cost:null,roi:null,profit_margin:null,config_ready:false};\nconst fail=reason=>[{json:{...base,failure_reason:reason}}];\nif(!/^[A-Z0-9]{10}$/.test(asin)||/^(TEST|MOCK|FIXTURE)/i.test(asin)||\n   c.marketplace!==\"US\"||c.currency!==\"USD\"||\n   !Number.isSafeInteger(c.target_order_quantity)||c.target_order_quantity<=0)\n  return fail(\"invalid_product_configuration\");\nif(![\"max_product_age_days\",\"max_fee_age_days\",\"max_operating_cost_age_days\"].every(k=>\n  Number.isInteger(c[k])&&c[k]>=1&&c[k]<=7))return fail(\"invalid_freshness_configuration\");\nif(c.test_fixture===true || c.fee_evidence?.test_fixture===true ||\n   c.operating_cost_evidence?.test_fixture===true || c.commercial_review?.test_fixture===true)\n  return fail(\"test_fixture_not_allowed\");\nif(!obj(c.fee_evidence))return fail(\"amazon_fee_evidence_required\");\nconst f=c.fee_evidence;\nif(f.asin!==asin||f.marketplace!==c.marketplace||f.currency!==c.currency||f.fulfillment!==\"FBA\"||\n   ![\"amazon_revenue_calculator\",\"amazon_sp_api_product_fees\"].includes(f.source)||\n   f.reviewed!==true||!ref(f.evidence_reference)||!fresh(f.observed_at,c.max_fee_age_days)||\n   ![\"selling_price\",\"referral_fee\",\"fba_fee\",\"additional_amazon_fees\"].every(k=>money(f[k]))||\n   f.selling_price<=0||f.fba_fee<=0||f.referral_fee>=f.selling_price)\n  return fail(\"invalid_or_unreviewed_amazon_fee_evidence\");\nif(!ref(c.quotation_id))return fail(\"verified_quotation_id_required\");\nconst o=c.operating_cost_evidence;\nif(!obj(o))return fail(\"operating_cost_evidence_required\");\nif(o.asin!==asin||o.marketplace!==c.marketplace||o.currency!==c.currency||\n   o.quotation_id!==c.quotation_id||o.target_order_quantity!==c.target_order_quantity||\n   o.reviewed!==true||o.no_double_counting_confirmed!==true||\n   !ref(o.evidence_reference)||!fresh(o.observed_at,c.max_operating_cost_age_days)||\n   !money(o.inbound_shipping_cost_per_unit)||!money(o.other_operating_cost_per_unit))\n  return fail(\"invalid_or_unreviewed_operating_cost_evidence\");\nconst r=c.commercial_review;\nif(!obj(r)||r.asin!==asin||r.quotation_id!==c.quotation_id||\n   !ref(r.quotation_evidence_reference)||!ref(r.evidence_reference)||!ref(r.reviewed_by)||\n   !fresh(r.reviewed_at,7)||r.product_match_confirmed!==true||\n   r.resale_authorization_confirmed!==true||r.quotation_reviewed!==true)\n  return fail(\"commercial_review_required\");\nconst key=[asin,c.marketplace,c.currency,c.target_order_quantity,\"verified\"].join(\"_\");\nif(typeof c.enable_production_write!==\"boolean\"||\n  (c.enable_production_write===true&&c.approved_profitability_key!==key))\n  return fail(\"explicit_production_write_approval_required\");\nreturn [{json:{...c,asin,profitability_key:key,config_ready:true,failure_reason:null}}];"
+      },
+      "name": "Validate Evidence Configuration",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "id": "eaa91209-0ed7-4ffa-a5d3-8fc1858c76f6"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "687f9cbe-9176-40b5-a258-03038a83c49a",
+              "leftValue": "={{ $json.config_ready }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Evidence Configuration Ready",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        720,
+        0
+      ],
+      "id": "04fceff1-121d-49d9-a8d9-281a794750e9"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "fvdMjVusTWpxWel1",
+          "mode": "list",
+          "cachedResultName": "amazon_market_research"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "asin",
+              "keyValue": "={{ $json.asin }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "name": "Get Amazon Market Record",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        0
+      ],
+      "id": "9dd9d506-189d-48ff-9874-b8a9c1286374",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const c = $(\"Validate Evidence Configuration\").first().json;\n\nconst rows = $input.all()\n  .map(item => item.json)\n  .filter(r => r.asin === c.asin);\n\nconst now = Date.now();\n\n// Validation helpers\nconst validMoney = v =>\n  typeof v === \"number\" &&\n  Number.isFinite(v) &&\n  v > 0;\n\nconst validText = v =>\n  typeof v === \"string\" &&\n  v.trim().length > 0;\n\nconst time = v =>\n  validText(v) ? Date.parse(v) : NaN;\n\n// Validate organic and sponsored Amazon US URLs\nconst usUrl = url => {\n  if (typeof url !== \"string\") return false;\n\n  // Require Amazon US domain\n  const outer = url.match(\n    /^https:\\/\\/(?:www\\.)?amazon\\.com(\\/[^#]*)(?:#.*)?$/i\n  );\n\n  if (!outer) return false;\n\n  let pathAndQuery = outer[1];\n\n  // Handle sponsored advertisement URLs\n  if (pathAndQuery.startsWith(\"/sspa/click?\")) {\n    const query = pathAndQuery\n      .split(\"?\")\n      .slice(1)\n      .join(\"?\");\n\n    const matches = query\n      .split(\"&\")\n      .filter(v => v.startsWith(\"url=\"));\n\n    if (matches.length !== 1) return false;\n\n    try {\n      pathAndQuery = decodeURIComponent(\n        matches[0].slice(4)\n      );\n    } catch {\n      return false;\n    }\n  }\n\n  // Reject external destinations\n  if (\n    !pathAndQuery.startsWith(\"/\") ||\n    pathAndQuery.startsWith(\"//\") ||\n    pathAndQuery.includes(\"\\\\\")\n  ) {\n    return false;\n  }\n\n  // Extract and validate ASIN\n  const path = pathAndQuery.split(/[?#]/)[0];\n\n  const match = path.match(\n    /^\\/(?:[^/?#]+\\/)?(?:dp|gp\\/product)\\/([A-Z0-9]{10})(?:\\/|$)/i\n  );\n\n  return Boolean(\n    match &&\n    match[1].toUpperCase() === c.asin\n  );\n};\n\n// Initialize result\nconst result = {\n  asin: c.asin,\n  marketplace: c.marketplace,\n  currency: c.currency,\n\n  target_order_quantity:\n    c.target_order_quantity,\n\n  product_title: null,\n  selling_price: null,\n  product_url: null,\n\n  product_observed_at: null,\n  market_data_provider: null,\n  product_data_source: null,\n\n  product_price_ready: false,\n  product_price_status: \"insufficient_data\",\n  product_failure_reason: null\n};\n\n// Handle validation failures\nconst fail = reason => [{\n  json: {\n    ...result,\n    product_failure_reason: reason\n  }\n}];\n\n// 1. Validate record availability\nif (rows.length === 0) {\n  return fail(\"market_record_not_found\");\n}\n\nif (rows.length !== 1) {\n  return fail(\"duplicate_market_records\");\n}\n\nconst r = rows[0];\n\nconst observed = time(r.retrieved_at);\n\n// 2. Validate product price and title\nif (\n  !validMoney(r.selling_price) ||\n  !validText(r.product_name)\n) {\n  return fail(\"invalid_product_price_or_title\");\n}\n\n// 3. Validate currency\nif (r.currency !== c.currency) {\n  return fail(\"currency_mismatch\");\n}\n\n// 4. Validate marketplace and product URL\nif (!usUrl(r.product_url)) {\n  return fail(\"marketplace_or_product_url_mismatch\");\n}\n\n// 5. Validate data provider\nif (r.data_source !== \"Rainforest API\") {\n  return fail(\"unapproved_market_data_source\");\n}\n\n// 6. Validate observation timestamp\nif (\n  !Number.isFinite(observed) ||\n  observed > now\n) {\n  return fail(\"invalid_product_observation_time\");\n}\n\n// 7. Validate price freshness\nconst ageDays =\n  (now - observed) / 86400000;\n\nif (ageDays > c.max_product_age_days) {\n  return fail(\"stale_market_price\");\n}\n\n// 8. Return validated market observation\nreturn [{\n  json: {\n    ...result,\n\n    product_title: r.product_name,\n    selling_price: r.selling_price,\n    product_url: r.product_url,\n\n    product_observed_at:\n      new Date(observed).toISOString(),\n\n    market_data_provider: r.data_source,\n    product_data_source: \"market_observation\",\n\n    product_price_ready: true,\n    product_price_status: \"observed_market_price\",\n    product_failure_reason: null\n  }\n}];"
+      },
+      "name": "Validate Market Price",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ],
+      "id": "f5aab628-773f-4165-9756-6957fd3cec04"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "5Ig2vcyYJpyu90hP",
+          "mode": "list",
+          "cachedResultName": "amazon_supplier_quotations"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "quotation_id",
+              "keyValue": "={{ $(\"Validate Evidence Configuration\").first().json.quotation_id }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "name": "Get Selected Quotation",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1440,
+        0
+      ],
+      "id": "84dfa56d-e55e-4028-9837-e7cfecc8680e",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const c=$(\"Validate Evidence Configuration\").first().json;\nconst m=$(\"Validate Market Price\").first().json;\nconst base={asin:c.asin,marketplace:c.marketplace,currency:c.currency,\n  target_order_quantity:c.target_order_quantity,profitability_key:c.profitability_key,\n  quote_ready:false,lookup_research_key:\"__BLOCKED__\",failure_reason:null};\nconst fail=reason=>[{json:{...base,failure_reason:reason}}];\nconst t=v=>typeof v===\"string\"&&v.trim().length>0;\nconst ref=v=>t(v)&&!/^(mock|test|fixture|example|placeholder|simulat)/i.test(v.trim());\nconst money=v=>typeof v===\"number\"&&Number.isFinite(v)&&v>=0&&\n  Number.isSafeInteger(Math.round(v*100))&&Math.abs(v*100-Math.round(v*100))<1e-6;\nconst ts=v=>t(v)?Date.parse(v):NaN;\nconst now=Date.now();\nif(m.product_price_ready!==true)return fail(m.product_failure_reason??\"market_price_not_ready\");\nif(Math.abs(m.selling_price-c.fee_evidence.selling_price)>1e-6)return fail(\"fee_estimate_price_mismatch\");\nif(!money(m.selling_price)||m.selling_price<=0)return fail(\"invalid_market_price_precision\");\nconst rows=$input.all().map(i=>i.json).filter(q=>q.quotation_id===c.quotation_id);\nif(rows.length!==1)return fail(rows.length?\"duplicate_quotation_records\":\"quotation_not_found\");\nconst q=rows[0];\nif(q.asin!==c.asin||q.currency!==c.currency||q.destination_country!==\"USA\"||q.shipping_terms!==\"DAP\"||\n  !ref(q.supplier_id)||!ref(q.supplier_product_id)||!t(q.supplier_name)||q.test_fixture===true)\n  return fail(\"quotation_identity_or_scope_mismatch\");\nif(q.data_source!==\"live\"||!ref(q.quotation_source)||q.quotation_cost_source!==\"verified_quotation\"||\n   q.verification_status!==\"verified\"||q.quotation_verified!==true||q.quotation_cost_verified!==true||\n   q.product_match_verified!==true||q.quotation_validation_passed!==true||q.quotation_cost_ready!==true||\n   !ref(q.evidence_reference)||q.evidence_reference!==c.commercial_review.quotation_evidence_reference)\n  return fail(\"quotation_not_verified\");\nconst dates=[ts(q.quotation_date),ts(q.verified_at),ts(q.quotation_expiry_date)];\nif(!dates.every(Number.isFinite)||dates[0]>dates[1]||dates[1]>now||dates[2]<=now||\n   dates[2]<=dates[0]||ts(c.commercial_review.reviewed_at)<dates[1])\n  return fail(\"quotation_expired_or_invalid\");\nif(q.units_per_package!==1||q.quoted_quantity!==c.target_order_quantity||\n   q.normalized_quoted_quantity!==c.target_order_quantity||\n   !Number.isSafeInteger(q.quoted_moq)||q.quoted_moq<=0||\n   q.normalized_quoted_moq!==q.quoted_moq||q.quoted_moq>q.quoted_quantity)\n  return fail(\"quotation_quantity_or_package_mismatch\");\nconst key=[q.asin,q.supplier_id,q.supplier_product_id,q.quoted_quantity].join(\"_\");\nif(q.research_key!==key)return fail(\"quotation_research_key_mismatch\");\nif(![\"quoted_unit_price\",\"quoted_shipping_total\",\"quoted_import_total\",\"quoted_total_landed_cost\",\n  \"quoted_landed_cost\"].every(k=>money(q[k]))||q.quoted_unit_price<=0||q.quoted_landed_cost<=0)\n  return fail(\"invalid_or_unsupported_quotation_cost_precision\");\nconst cents=v=>Math.round(v*100);\nconst total=cents(q.quoted_unit_price)*q.quoted_quantity+cents(q.quoted_shipping_total)+cents(q.quoted_import_total);\nif(!Number.isSafeInteger(total)||total!==cents(q.quoted_total_landed_cost)||\n  total!==cents(q.quoted_landed_cost)*q.quoted_quantity||\n  Math.abs(q.normalized_quoted_unit_price-q.quoted_unit_price)>0.0001||\n  !Number.isFinite(q.normalized_quoted_unit_price))\n  return fail(\"quotation_cost_reconciliation_failed\");\nreturn [{json:{...base,quote_ready:true,lookup_research_key:key,quotation:q}}];"
+      },
+      "name": "Validate Reviewed Quotation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        0
+      ],
+      "id": "88437c3c-1cf9-4219-9f72-7aac8032c4f3"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "NnnxObnB7cVw5T1N",
+          "mode": "list",
+          "cachedResultName": "live_supplier_research"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "research_key",
+              "keyValue": "={{ $json.lookup_research_key }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "name": "Get Matching Supplier Record",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1920,
+        0
+      ],
+      "id": "a4d8571a-635c-448c-ade8-575a2de1f948",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const c=$(\"Validate Evidence Configuration\").first().json;\nconst m=$(\"Validate Market Price\").first().json;\nconst v=$(\"Validate Reviewed Quotation\").first().json;\nconst base={asin:c.asin,marketplace:c.marketplace,currency:c.currency,\n  target_order_quantity:c.target_order_quantity,profitability_key:c.profitability_key,\n  profitability_status:\"insufficient_data\",profitability_verified:false,ranking_eligible:false,\n  purchase_ready:false,database_updated:false,write_requested:false,\n  persistence_status:\"blocked\",net_profit:null,total_cost:null,profit_margin:null,roi:null};\nconst fail=reason=>[{json:{...base,failure_reason:reason}}];\nif(v.quote_ready!==true)return fail(v.failure_reason??\"quotation_not_ready\");\nconst q=v.quotation;\nconst rows=$input.all().map(i=>i.json).filter(s=>s.research_key===q.research_key);\nif(rows.length!==1)return fail(rows.length?\"duplicate_supplier_records\":\"supplier_record_not_found\");\nconst s=rows[0];\nif(s.asin!==c.asin||s.supplier_id!==q.supplier_id||s.supplier_product_id!==q.supplier_product_id||\n s.target_order_quantity!==c.target_order_quantity||s.normalized_target_order_quantity!==c.target_order_quantity||\n s.normalized_currency!==c.currency||s.units_per_package!==1||s.unit_normalization_ready!==true||\n s.data_provider!==\"SearchAPI\"||s.data_source===\"mock\"||s.test_fixture===true||\n s.match_status!==\"potential_match\"||s.supplier_verified!==true||s.trade_assurance!==true||\n !Number.isInteger(s.live_supplier_rank)||s.live_supplier_rank<=0||\n !Number.isFinite(s.live_supplier_score)||s.live_supplier_score<0||s.live_supplier_score>100)\n  return fail(\"supplier_record_not_compatible\");\nconst f=c.fee_evidence,o=c.operating_cost_evidence,r=c.commercial_review;\nconst cents=n=>Math.round(n*100);\nconst price=cents(m.selling_price),source=cents(q.quoted_landed_cost),ref=cents(f.referral_fee),\n  fba=cents(f.fba_fee),shipping=cents(o.inbound_shipping_cost_per_unit),\n  other=cents(o.other_operating_cost_per_unit)+cents(f.additional_amazon_fees),\n  qty=c.target_order_quantity,moq=q.normalized_quoted_moq;\nconst total=source+ref+fba+shipping+other,net=price-total;\nif(![price,source,ref,fba,shipping,other,total,net,price*qty,total*qty,net*qty,source*qty,source*moq].every(Number.isSafeInteger)||price<=0||source<=0||ref>=price)\n  return fail(\"financial_amount_out_of_range\");\nconst expiry=Math.min(Date.parse(m.product_observed_at)+c.max_product_age_days*86400000,\n  Date.parse(f.observed_at)+c.max_fee_age_days*86400000,\n  Date.parse(o.observed_at)+c.max_operating_cost_age_days*86400000,\n  Date.parse(q.quotation_expiry_date),Date.parse(r.reviewed_at)+7*86400000);\nif(!Number.isFinite(expiry)||expiry<=Date.now())return fail(\"financial_evidence_expired\");\nconst margin=net/price*100,roi=net/total*100;\nconst status=net<=0?\"unprofitable\":margin>=25&&roi>=30?\"high_potential\":margin>=15?\"moderate_potential\":\"low_potential\";\nconst round=n=>Number(n.toFixed(2));\nconst record={\n asin:c.asin,marketplace:c.marketplace,currency:c.currency,profitability_key:c.profitability_key,\n target_order_quantity:qty,selling_price:price/100,sourcing_cost:source/100,referral_fee:ref/100,\n fba_fee:fba/100,shipping_cost:shipping/100,other_costs:other/100,total_cost:total/100,\n net_profit:net/100,profit_margin:round(margin),roi:round(roi),inventory_roi:round(net/source*100),\n profitability_status:status,cost_source:\"verified\",calculated_at:new Date().toISOString(),\n supplier_id:s.supplier_id,supplier_name:q.supplier_name,moq,supplier_currency:q.currency,\n supplier_score:s.live_supplier_score,supplier_rank:s.live_supplier_rank,supplier_data_source:s.data_provider,\n required_inventory_capital:source*qty/100,minimum_inventory_capital:source*moq/100,\n estimated_batch_revenue:price*qty/100,estimated_batch_cost:total*qty/100,estimated_batch_profit:net*qty/100,\n referral_fee_rate:round(ref/price*100),break_even_price:Math.ceil((total-ref)/(1-ref/price))/100,\n failure_reason:null,profitability_mode:\"verified\",allow_estimated_costs:false,require_verified_costs:true,\n product_data_source:\"market_observation\",\n fee_data_source:f.source===\"amazon_revenue_calculator\"?\"amazon_revenue_calculator_estimate\":\"amazon_sp_api_product_fees_estimate\",\n purchase_ready:false,supplier_product_id:s.supplier_product_id,supplier_research_key:s.research_key,\n sourcing_cost_source:\"verified\",eligible_supplier_count:1,costs_verified:true,profitability_verified:true,\n ranking_eligible:false,evidence_valid_until:new Date(expiry).toISOString(),\n financial_evidence_snapshot:JSON.stringify({\n  evidence_contract_version:\"1.0\",assessment_type:\"evidence_reviewed_projection_not_realized_profit\",\n  product_observed_at:m.product_observed_at,market_data_provider:m.market_data_provider,\n  quotation_id:q.quotation_id,quotation_evidence_reference:q.evidence_reference,\n  quotation_expiry_date:q.quotation_expiry_date,quotation_verified_at:q.verified_at,\n  quote_shipping_terms:q.shipping_terms,quote_total_landed_cost:q.quoted_total_landed_cost,\n  fee_source:f.source,fee_observed_at:f.observed_at,fee_evidence_reference:f.evidence_reference,\n  additional_amazon_fees:f.additional_amazon_fees,operating_cost_evidence_reference:o.evidence_reference,\n  operating_cost_observed_at:o.observed_at,inbound_shipping_cost_per_unit:o.inbound_shipping_cost_per_unit,\n  other_operating_cost_per_unit:o.other_operating_cost_per_unit,\n  commercial_review_reference:r.evidence_reference,commercial_reviewed_by:r.reviewed_by,\n  commercial_reviewed_at:r.reviewed_at,product_match_confirmed:true,resale_authorization_confirmed:true\n })\n};\nreturn [{json:{...record,record,write_requested:c.enable_production_write===true&&\n c.approved_profitability_key===c.profitability_key,database_updated:false,\n persistence_status:c.enable_production_write===true?\"write_requested\":\"reviewed_dry_run\",\n financial_projection:true,fees_are_estimates:true}}];"
+      },
+      "name": "Combine and Calculate Reviewed Profitability",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2160,
+        0
+      ],
+      "id": "76b16043-6e96-4007-9310-3a63ec4b8594"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "d69faa62-9afe-4434-8ea6-709bbbd9ff3e",
+              "leftValue": "={{ $json.write_requested }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Production Write Requested",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2400,
+        0
+      ],
+      "id": "0961da20-7e1f-465e-800c-534c54b68dfa"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "p90FmdtnCdB85Liw",
+          "mode": "list",
+          "cachedResultName": "amazon_product_profitability"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "asin",
+              "keyValue": "={{ $json.asin }}"
+            },
+            {
+              "keyName": "profitability_key",
+              "keyValue": "={{ $json.profitability_key }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "name": "Get Existing Profitability Records",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2640,
+        0
+      ],
+      "id": "f7d8f428-8c9f-4472-b9c9-898db11c6e63",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const p=$(\"Combine and Calculate Reviewed Profitability\").first().json;\nconst c=$(\"Validate Evidence Configuration\").first().json;\nconst r=p.record;\nconst fail=reason=>[{json:{asin:p.asin,profitability_key:p.profitability_key,\n  profitability_status:\"insufficient_data\",failure_reason:reason,\n  net_profit:null,total_cost:null,profit_margin:null,roi:null,profitability_verified:false,\n  ranking_eligible:false,purchase_ready:false,database_updated:false,\n  persistence_status:\"blocked\",persistence_ready:false}}];\nif(p.write_requested!==true||!r||r.profitability_verified!==true||r.costs_verified!==true||\n   r.profitability_mode!==\"verified\"||r.allow_estimated_costs!==false||\n   r.ranking_eligible!==false||r.purchase_ready!==false||\n   c.enable_production_write!==true||c.approved_profitability_key!==r.profitability_key||\n   Date.parse(r.evidence_valid_until)<=Date.now()||!Number.isFinite(Date.parse(r.evidence_valid_until)))\n  return fail(\"production_write_gate_blocked\");\nconst retrieved=$input.all().map(i=>i.json);\nif(retrieved.some(x=>x.profitability_key===r.profitability_key&&x.asin!==r.asin))return fail(\"profitability_key_identity_collision\");\nconst rows=retrieved.filter(x=>x.asin===r.asin);\nif(rows.some(x=>!x.profitability_key && (!x.currency || !Number.isSafeInteger(x.target_order_quantity) || x.target_order_quantity<=0)))return fail(\"unkeyed_existing_product_record\");\nconst scoped=rows.filter(x=>x.profitability_key===r.profitability_key||\n  (x.currency===r.currency&&x.target_order_quantity===r.target_order_quantity&&\n   (x.marketplace==null||x.marketplace===r.marketplace)));\nif(scoped.length>1)return fail(\"duplicate_or_conflicting_production_records\");\nif(scoped.length===1&&(scoped[0].profitability_key!==r.profitability_key||\n   scoped[0].profitability_mode!==\"verified\"||scoped[0].profitability_verified!==true||\n   scoped[0].costs_verified!==true))return fail(\"existing_record_not_verified_or_keyed\");\nif(scoped.length===1&&(!Number.isFinite(Date.parse(scoped[0].calculated_at))||\n   Date.parse(scoped[0].calculated_at)>Date.parse(r.calculated_at)))\n  return fail(\"existing_record_newer_or_invalid\");\nreturn [{json:{record:r,asin:r.asin,profitability_key:r.profitability_key,\n persistence_ready:true,persistence_status:scoped.length?\"update_existing\":\"insert_new\"}}];"
+      },
+      "name": "Validate Production Persistence",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        0
+      ],
+      "id": "d279b482-5679-4d18-a0d5-8306d48b10f8"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "04dd32fa-5657-4d83-8c05-785a34da077a",
+              "leftValue": "={{ $json.persistence_ready }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Production Persistence Ready",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        3120,
+        0
+      ],
+      "id": "844a2657-fc1a-492c-8632-b4b0bdb78eb8"
+    },
+    {
+      "parameters": {
+        "jsCode": "const p=$input.first().json;\nif(p.persistence_ready!==true||!p.record||p.record.profitability_verified!==true||\n p.record.purchase_ready!==false||p.record.ranking_eligible!==false||\n !Number.isFinite(Date.parse(p.record.evidence_valid_until))||\n Date.parse(p.record.evidence_valid_until)<=Date.now())throw new Error(\"Production write gate blocked\");\nreturn [{json:p.record}];"
+      },
+      "name": "Prepare Production Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3360,
+        0
+      ],
+      "id": "8e9c0357-de7d-4f78-94a8-5760ac8fafe2"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "p90FmdtnCdB85Liw",
+          "mode": "list",
+          "cachedResultName": "amazon_product_profitability"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "profitability_key",
+              "keyValue": "={{ $json.profitability_key }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "asin",
+              "displayName": "asin",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "selling_price",
+              "displayName": "selling_price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sourcing_cost",
+              "displayName": "sourcing_cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "referral_fee",
+              "displayName": "referral_fee",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "fba_fee",
+              "displayName": "fba_fee",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "shipping_cost",
+              "displayName": "shipping_cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "other_costs",
+              "displayName": "other_costs",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total_cost",
+              "displayName": "total_cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "net_profit",
+              "displayName": "net_profit",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profit_margin",
+              "displayName": "profit_margin",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "roi",
+              "displayName": "roi",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profitability_status",
+              "displayName": "profitability_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "cost_source",
+              "displayName": "cost_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "calculated_at",
+              "displayName": "calculated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_id",
+              "displayName": "supplier_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_name",
+              "displayName": "supplier_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "moq",
+              "displayName": "moq",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_currency",
+              "displayName": "supplier_currency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_score",
+              "displayName": "supplier_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_rank",
+              "displayName": "supplier_rank",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_data_source",
+              "displayName": "supplier_data_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "required_inventory_capital",
+              "displayName": "required_inventory_capital",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "inventory_roi",
+              "displayName": "inventory_roi",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "estimated_batch_revenue",
+              "displayName": "estimated_batch_revenue",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "estimated_batch_cost",
+              "displayName": "estimated_batch_cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "estimated_batch_profit",
+              "displayName": "estimated_batch_profit",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "referral_fee_rate",
+              "displayName": "referral_fee_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "break_even_price",
+              "displayName": "break_even_price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "failure_reason",
+              "displayName": "failure_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "currency",
+              "displayName": "currency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "target_order_quantity",
+              "displayName": "target_order_quantity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profitability_mode",
+              "displayName": "profitability_mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "allow_estimated_costs",
+              "displayName": "allow_estimated_costs",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "require_verified_costs",
+              "displayName": "require_verified_costs",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "product_data_source",
+              "displayName": "product_data_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "fee_data_source",
+              "displayName": "fee_data_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "purchase_ready",
+              "displayName": "purchase_ready",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_product_id",
+              "displayName": "supplier_product_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_research_key",
+              "displayName": "supplier_research_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sourcing_cost_source",
+              "displayName": "sourcing_cost_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "minimum_inventory_capital",
+              "displayName": "minimum_inventory_capital",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "eligible_supplier_count",
+              "displayName": "eligible_supplier_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "costs_verified",
+              "displayName": "costs_verified",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profitability_verified",
+              "displayName": "profitability_verified",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "ranking_eligible",
+              "displayName": "ranking_eligible",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "profitability_key",
+              "displayName": "profitability_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "marketplace",
+              "displayName": "marketplace",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "financial_evidence_snapshot",
+              "displayName": "financial_evidence_snapshot",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "evidence_valid_until",
+              "displayName": "evidence_valid_until",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "Upsert Verified Profitability",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        3600,
+        0
+      ],
+      "id": "af6cc506-ce43-417f-8ade-4c58efcd3688"
+    },
+    {
+      "parameters": {
+        "jsCode": "const p=$(\"Prepare Production Record\").first().json;\nconst rows=$input.all().map(i=>i.json);\nif(rows.length!==1||rows[0].profitability_key!==p.profitability_key||\n   rows[0].profitability_verified!==true||rows[0].purchase_ready!==false||\n   rows[0].ranking_eligible!==false||rows[0].financial_evidence_snapshot!==p.financial_evidence_snapshot)\n throw new Error(\"Unexpected upsert response: inspect the production table before retrying.\");\nreturn [{json:{...rows[0],database_updated:true,persistence_status:\"verified_projection_saved\",\n  financial_projection:true,fees_are_estimates:true}}];"
+      },
+      "name": "Confirm Production Persistence",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3840,
+        0
+      ],
+      "id": "a1f34bf5-fe5f-401c-bee4-68eb1dc64fdf"
+    },
+    {
+      "parameters": {
+        "jsCode": "const {record,...p}=$input.first().json;\nreturn [{json:{...p, database_updated:false, ranking_eligible:false,purchase_ready:false}}];"
+      },
+      "name": "Return No Write Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        400
+      ],
+      "id": "41e91ecd-7c84-4090-a1d7-c02ca779754b"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Production Profitability Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Production Profitability Configuration": {
+      "main": [
+        [
+          {
+            "node": "Validate Evidence Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Evidence Configuration": {
+      "main": [
+        [
+          {
+            "node": "Evidence Configuration Ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evidence Configuration Ready": {
+      "main": [
+        [
+          {
+            "node": "Get Amazon Market Record",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return No Write Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Amazon Market Record": {
+      "main": [
+        [
+          {
+            "node": "Validate Market Price",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Market Price": {
+      "main": [
+        [
+          {
+            "node": "Get Selected Quotation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Selected Quotation": {
+      "main": [
+        [
+          {
+            "node": "Validate Reviewed Quotation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Reviewed Quotation": {
+      "main": [
+        [
+          {
+            "node": "Get Matching Supplier Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Matching Supplier Record": {
+      "main": [
+        [
+          {
+            "node": "Combine and Calculate Reviewed Profitability",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine and Calculate Reviewed Profitability": {
+      "main": [
+        [
+          {
+            "node": "Production Write Requested",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Production Write Requested": {
+      "main": [
+        [
+          {
+            "node": "Get Existing Profitability Records",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return No Write Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Existing Profitability Records": {
+      "main": [
+        [
+          {
+            "node": "Validate Production Persistence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Production Persistence": {
+      "main": [
+        [
+          {
+            "node": "Production Persistence Ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Production Persistence Ready": {
+      "main": [
+        [
+          {
+            "node": "Prepare Production Record",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return No Write Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Production Record": {
+      "main": [
+        [
+          {
+            "node": "Upsert Verified Profitability",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Verified Profitability": {
+      "main": [
+        [
+          {
+            "node": "Confirm Production Persistence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "64abec80-3c91-4239-a6da-142bc15f6897",
+  "meta": {
+    "instanceId": "84ba545ea852cef777dd475ac3a74869944805f76b570a8b47d1c485b8211a5a"
+  },
+  "nodeGroups": [],
+  "id": "Ll8VPl6lsALzHayL",
+  "tags": []
+}

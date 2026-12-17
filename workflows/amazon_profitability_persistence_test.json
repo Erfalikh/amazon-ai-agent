@@ -1,0 +1,199 @@
+{
+  "name": "Amazon - Profitability Persistence Test (Sandbox Only)",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "97bfd150-23f8-404a-84b7-6a10f3440303"
+    },
+    {
+      "parameters": {
+        "jsCode": "// TEST ONLY: never use the production profitability table.\n// Run 1: stage 1; Run 2: stage 2; Run 3: stage 3.\nconst stage = 3;\n\nconst scenarios = {\n  1: { quantity: 100, profit: 5 },\n  2: { quantity: 100, profit: 8 },\n  3: { quantity: 200, profit: 7 }\n};\nconst selected = scenarios[stage];\nif (!selected) throw new Error(\"Stage must be 1, 2, or 3\");\n\nreturn [{json:{\n  profitability_key: \"TEST017_US_USD_\" + selected.quantity + \"_fixture\",\n  asin: \"TEST017\",\n  target_order_quantity: selected.quantity,\n  net_profit: selected.profit,\n  test_fixture: true,\n  ranking_eligible: false,\n  purchase_ready: false\n}}];"
+      },
+      "name": "Generate Persistence Test Fixture",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "id": "1e4a8c1c-7ec3-4b74-b11b-dd2170ddac7f"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "gdunxDDPKyXbt4IY",
+          "mode": "list",
+          "cachedResultName": "amazon_profitability_persistence_test",
+          "cachedResultUrl": "/projects/PKYlr4zAL4UxJa1W/datatables/gdunxDDPKyXbt4IY"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "profitability_key",
+              "keyValue": "={{ $json.profitability_key }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "profitability_key",
+              "displayName": "profitability_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "asin",
+              "displayName": "asin",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "target_order_quantity",
+              "displayName": "target_order_quantity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "net_profit",
+              "displayName": "net_profit",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "test_fixture",
+              "displayName": "test_fixture",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "ranking_eligible",
+              "displayName": "ranking_eligible",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "purchase_ready",
+              "displayName": "purchase_ready",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "Upsert TEST TABLE ONLY",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        0
+      ],
+      "id": "20d246db-7dde-4c6f-a352-26918522af80"
+    },
+    {
+      "parameters": {
+        "jsCode": "// This verifies the upsert response; inspect the sandbox table for row counts.\nconst expected = $(\"Generate Persistence Test Fixture\").first().json;\nconst rows = $input.all().map(item => item.json);\nif (rows.length !== 1) throw new Error(\"Expected one upserted row; inspect test table.\");\nconst saved = rows[0];\nfor (const key of Object.keys(expected)) {\n  if (saved[key] !== expected[key]) {\n    throw new Error(\"Unexpected persisted field: \" + key);\n  }\n}\nreturn [{json:{\n  ...saved,\n  upsert_response_matches_fixture: true,\n  check_table_for_duplicate_rows: true\n}}];"
+      },
+      "name": "Confirm Test Upsert Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ],
+      "id": "51bdaaa2-3509-4f59-afe3-10b0c0540f9a"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Generate Persistence Test Fixture",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Persistence Test Fixture": {
+      "main": [
+        [
+          {
+            "node": "Upsert TEST TABLE ONLY",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert TEST TABLE ONLY": {
+      "main": [
+        [
+          {
+            "node": "Confirm Test Upsert Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "ec40f387-0658-4c2c-8d0c-535c97970bd1",
+  "meta": {
+    "instanceId": "84ba545ea852cef777dd475ac3a74869944805f76b570a8b47d1c485b8211a5a"
+  },
+  "nodeGroups": [],
+  "id": "Psk5nmBgRQqSWKFA",
+  "tags": []
+}
