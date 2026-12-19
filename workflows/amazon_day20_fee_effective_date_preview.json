@@ -1,0 +1,75 @@
+{
+  "name": "Amazon - Day 20 Fee Effective Date Preview (Sandbox Only)",
+  "active": false,
+  "nodes": [
+    {
+      "name": "Manual Trigger",
+      "id": "f01714d0-8058-4f23-ab21-5fc301a45600",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "name": "Generate Synthetic US Fee Cases",
+      "id": "f01714d0-8058-4f23-ab21-5fc301a45601",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Synthetic US dates only. Fixed clock for the Day 20 regression examples.\nconst cases = [\n  ['Typical sale', '2027-01-10'],\n  ['Last covered day', '2027-01-14'],\n  ['First uncovered day', '2027-01-15'],\n  ['Expired schedule', '2027-01-24'],\n  ['Replacement schedule', '2027-01-24', {effective_from:'2027-01-15', effective_to:'2027-12-31'}],\n  ['Stale capture', '2027-01-10', {observed_at:'2026-12-01T12:00:00Z'}],\n  ['Missing sale', null],\n  ['Invalid calendar date', '2027-02-29'],\n  ['Inverted interval', '2027-01-10', {effective_from:'2027-01-20'}],\n  ['Before schedule', '2026-12-31']\n];\nreturn cases.map(([label, planned_selling_date, overrides]) => ({json:{\n  label, marketplace:'US', currency:'USD', test_fixture:true, max_fee_age_days:7,\n  planned_selling_date,\n  fee_evidence:{test_fixture:true, observed_at:'2026-12-16T12:00:00Z',\n    effective_from:'2027-01-01', effective_to:'2027-01-14', ...overrides}\n}}));"
+      }
+    },
+    {
+      "name": "Preview Fee Date Checks",
+      "id": "f01714d0-8058-4f23-ab21-5fc301a45602",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Scope: preview date checks only. Never certify evidence or pass a config downstream.\nconst now = Date.parse('2026-12-17T12:00:00Z');\nfunction calendarDay(value) {\n  if (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;\n  const [y,m,d] = value.split('-').map(Number);\n  const leap = y%4 === 0 && (y%100 !== 0 || y%400 === 0);\n  const days = [31,leap ? 29 : 28,31,30,31,30,31,31,30,31,30,31];\n  return y > 0 && d > 0 && d <= days[m-1];\n}\nreturn $input.all().map(({json:c}) => {\n  const f = c.fee_evidence ?? {};\n  const errors = [];\n  if (c.test_fixture !== true || f.test_fixture !== true || c.marketplace !== 'US' || c.currency !== 'USD')\n    errors.push('synthetic_us_fixture_required');\n\n  // Compare validated US civil dates directly. Both endpoints are inclusive.\n  const sale = c.planned_selling_date, start = f.effective_from, end = f.effective_to;\n  let schedule = null;\n  if (!calendarDay(sale)) schedule = 'invalid_planned_selling_date';\n  else if (!calendarDay(start)) schedule = 'invalid_effective_from';\n  else if (!calendarDay(end)) schedule = 'invalid_effective_to';\n  else if (start > end) schedule = 'inverted_interval';\n  else if (sale < start || sale > end) schedule = 'sale_outside_schedule';\n  if (schedule) errors.push(schedule);\n\n  // Capture is a timestamp. Match the integration validator's strict age cutoff.\n  const stamp = f.observed_at;\n  const iso = typeof stamp === 'string' && calendarDay(stamp.slice(0,10)) &&\n    /^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|[+-](?:[01]\\d|2[0-3]):[0-5]\\d)$/.test(stamp);\n  const age = iso ? now - Date.parse(stamp) : NaN;\n  let capture = null;\n  if (!Number.isFinite(age) || age < 0) capture = 'invalid_capture';\n  else if (c.max_fee_age_days !== 7) capture = 'invalid_preview_age_limit';\n  else if (age >= c.max_fee_age_days * 86400000) capture = 'stale_fee_evidence';\n  if (capture) errors.push(capture);\n\n  return {json:{\n    label:c.label, planned_selling_date:sale ?? null, effective_from:start ?? null,\n    effective_to:end ?? null, observed_at:stamp ?? null, evaluated_at:new Date(now).toISOString(),\n    schedule_covers_sale:!schedule, capture_fresh:!capture, errors,\n    date_preview: errors.length ? 'REJECT' : 'PASS',\n    test_fixture:true, preview_only:true, config_ready:false, fee_estimate_ready:false,\n    verified_financial_inputs:false, profitability_verified:false, ranking_eligible:false,\n    purchase_ready:false, enable_production_write:false, database_updated:false\n  }};\n});"
+      }
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Generate Synthetic US Fee Cases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Synthetic US Fee Cases": {
+      "main": [
+        [
+          {
+            "node": "Preview Fee Date Checks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
