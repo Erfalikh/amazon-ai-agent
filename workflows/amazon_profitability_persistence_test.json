@@ -30,10 +30,8 @@
         "operation": "upsert",
         "dataTableId": {
           "__rl": true,
-          "value": "gdunxDDPKyXbt4IY",
-          "mode": "list",
-          "cachedResultName": "amazon_profitability_persistence_test",
-          "cachedResultUrl": "/projects/PKYlr4zAL4UxJa1W/datatables/gdunxDDPKyXbt4IY"
+          "value": "REPLACE_WITH_SANDBOX_DATA_TABLE_ID",
+          "mode": "list"
         },
         "matchType": "allConditions",
         "filters": {
@@ -146,6 +144,51 @@
         0
       ],
       "id": "51bdaaa2-3509-4f59-afe3-10b0c0540f9a"
+    },
+    {
+      "id": "90e8bdf0-3f7c-483c-9d35-0d56649a55ac",
+      "name": "Get Persisted Test Record",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_SANDBOX_DATA_TABLE_ID",
+          "mode": "list"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "profitability_key",
+              "condition": "eq",
+              "keyValue": "={{ $(\"Generate Persistence Test Fixture\").first().json.profitability_key }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "3ac031c2-11dd-4105-9067-2170430e094d",
+      "name": "Validate Database Persistence",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const fixture = $(\"Generate Persistence Test Fixture\").first().json;\nconst rows = $input.all().map(item => item.json)\n  .filter(row => Object.keys(row).length > 0);\nconst errors = [];\n\nif (rows.length !== 1) {\n  errors.push(`Expected one row, found ${rows.length}`);\n} else {\n  const row = rows[0];\n  for (const key of Object.keys(fixture)) {\n    if (row[key] !== fixture[key]) errors.push(`Mismatch: ${key}`);\n  }\n  if (row.test_fixture !== true || row.ranking_eligible !== false ||\n      row.purchase_ready !== false) {\n    errors.push(\"Invalid sandbox flags\");\n  }\n}\n\nreturn [{ json: {\n  profitability_key: fixture.profitability_key,\n  matching_rows: rows.length,\n  persistence_result: errors.length ? \"FAIL\" : \"PASS\",\n  errors\n} }];"
+      }
     }
   ],
   "pinData": {},
@@ -182,6 +225,28 @@
           }
         ]
       ]
+    },
+    "Confirm Test Upsert Response": {
+      "main": [
+        [
+          {
+            "node": "Get Persisted Test Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Persisted Test Record": {
+      "main": [
+        [
+          {
+            "node": "Validate Database Persistence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
@@ -189,11 +254,6 @@
     "executionOrder": "v1",
     "binaryMode": "separate"
   },
-  "versionId": "ec40f387-0658-4c2c-8d0c-535c97970bd1",
-  "meta": {
-    "instanceId": "84ba545ea852cef777dd475ac3a74869944805f76b570a8b47d1c485b8211a5a"
-  },
   "nodeGroups": [],
-  "id": "Psk5nmBgRQqSWKFA",
   "tags": []
 }
